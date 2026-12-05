@@ -26,7 +26,7 @@ RAMO = "main"
 AQUI = Path(__file__).resolve().parent
 ARQ_VERSAO = AQUI / "versao.txt"
 # só estes tipos de arquivo são trocados na atualização
-EXTENSOES = {".py", ".txt", ".md", ".bat", ".sh"}
+EXTENSOES = {".py", ".txt", ".md", ".bat", ".sh", ".ico", ".png"}
 
 
 # ============================================================

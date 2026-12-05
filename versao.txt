@@ -1,4 +1,4 @@
-1.3.0
-- Do lado de cada "Claude" aparece quanto tempo a resposta levou e quantos tokens gastou (lidos e escritos), além da força usada.
-- Cronômetro na barra de baixo enquanto ele está pensando.
-- Lista de modelos: no Ollama mostra os modelos instalados com tamanho; na conta Anthropic mostra Padrão, Opus, Sonnet e Haiku.
+1.4.0
+- Ícone novo do app (terminal ">_" com uma peça de quebra-cabeça), na janela, na barra de tarefas e na barra lateral.
+- No Windows, a barra de tarefas mostra o ícone do app em vez do ícone do Python.
+- Atalho "Painel Claude Code" com o ícone criado na Área de Trabalho e no Menu Iniciar (abre sem o aviso do .bat e dá para fixar na barra de tarefas).

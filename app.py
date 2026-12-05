@@ -15,13 +15,14 @@ Precisa: pip install PySide6
 # ============================================================
 # 1. IMPORTS
 # ============================================================
+import os
 import subprocess
 import sys
 import time
 from pathlib import Path
 
 from PySide6.QtCore import QEvent, QObject, Qt, QThread, QTimer, Signal, QUrl
-from PySide6.QtGui import QDesktopServices, QFont, QKeySequence, QShortcut
+from PySide6.QtGui import QDesktopServices, QFont, QIcon, QKeySequence, QPixmap, QShortcut
 from PySide6.QtWidgets import (
     QApplication, QButtonGroup, QCheckBox, QComboBox, QDialog, QFileDialog, QFrame,
     QGridLayout, QGroupBox, QHBoxLayout, QLabel, QLineEdit, QListWidget, QListWidgetItem,
@@ -30,6 +31,7 @@ from PySide6.QtWidgets import (
 )
 
 import atualizador
+import icone
 import nucleo
 from modelos import MODELOS
 
@@ -1010,10 +1012,15 @@ class JanelaPrincipal(QMainWindow):
         barra.setFixedWidth(210)
         lb = QVBoxLayout(barra)
         lb.setContentsMargins(0, 18, 0, 12)
-        logo = QLabel(f"<span style='color:{LARANJA};font-size:18pt'>✳</span> "
-                      "<b style='font-size:12pt'>Claude Code</b>")
-        logo.setContentsMargins(18, 0, 0, 12)
-        lb.addWidget(logo)
+        linha_logo = QHBoxLayout()
+        linha_logo.setContentsMargins(16, 0, 0, 12)
+        figura = QLabel()
+        figura.setPixmap(QPixmap(str(icone.caminhos()[1])).scaled(
+            30, 30, Qt.KeepAspectRatio, Qt.SmoothTransformation))
+        linha_logo.addWidget(figura)
+        logo = QLabel("<b style='font-size:12pt'>Claude Code</b>")
+        linha_logo.addWidget(logo, 1)
+        lb.addLayout(linha_logo)
         self.menu = QListWidget()
         self.menu.setObjectName("menu")
         for nome in ["💬  Chat", "🧩  Skills", "⬇  Instalar", "🔌  Plugins"]:
@@ -1050,8 +1057,19 @@ class JanelaPrincipal(QMainWindow):
         if novidades:
             nucleo.salvar_config(self.cfg)
             self.pag_chat.adicionar("info", f"✨ Atualizado para a versão {novidades[0]}!\n\n{novidades[1]}")
+        if os.name == "nt" and not self.cfg.get("atalhos_criados"):
+            rodar(self, icone.criar_atalhos, str(Path(__file__).resolve()), str(icone.caminhos()[0]),
+                  ok=self.atalhos_prontos, erro=lambda _: None)
         if self.cfg.get("auto_atualizar", True):
             QTimer.singleShot(1500, self.procurar_atualizacao)
+
+    def atalhos_prontos(self, deu_certo):
+        if deu_certo:
+            self.cfg["atalhos_criados"] = True
+            nucleo.salvar_config(self.cfg)
+            self.pag_chat.adicionar("info", "📌 Criei o atalho “Painel Claude Code” com o ícone novo na "
+                                            "Área de Trabalho e no Menu Iniciar. Pode abrir por ele "
+                                            "(sem o aviso do .bat) e fixar na barra de tarefas.")
 
     # ---------- atualização automática ----------
     def procurar_atualizacao(self, manual=False):
@@ -1128,7 +1146,10 @@ class SemRodinha(QObject):
 
 
 def main():
+    icone.identidade_windows()          # precisa vir antes de criar a janela
     app = QApplication(sys.argv)
+    ico, png = icone.caminhos()
+    app.setWindowIcon(QIcon(str(ico if os.name == "nt" else png)))
     app.setApplicationName("Painel Claude Code")
     app.setStyleSheet(ESTILO)
     filtro = SemRodinha(app)
