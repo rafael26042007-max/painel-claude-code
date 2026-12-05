@@ -427,6 +427,8 @@ class PaginaChat(QWidget):
                 partes.append(f"> ↳ {texto}")
             elif tipo == "erro":
                 partes.append(f"**⚠ {texto}**")
+            elif "\n" in texto:
+                partes.append(texto)          # aviso de várias linhas: sem itálico (o * quebrava)
             else:
                 partes.append(f"*{texto}*")
         self.conversa.setMarkdown("\n\n".join(partes))

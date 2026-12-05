@@ -1,5 +1,2 @@
-1.5.0
-- Ollama mais rápido: ao abrir, o app "aquece" o modelo (carrega e já deixa as instruções do Claude Code lidas). Assim a sua 1ª mensagem não espera minutos.
-- O modelo fica carregado enquanto o app estiver aberto, e a placa de vídeo é liberada quando você fecha o app ou troca de modelo.
-- Barra lateral mostra o estado do Ollama: aquecendo, pronto, quanto está na GPU e o contexto. Avisa se parte do modelo caiu na CPU.
-- Opção "Manter modelo carregado" (ao lado da Força) para ligar/desligar.
+1.5.1
+- Corrigido: avisos de várias linhas (como este) apareciam com um "*" sobrando no começo e no fim.
