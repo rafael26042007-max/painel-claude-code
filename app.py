@@ -19,7 +19,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from PySide6.QtCore import Qt, QThread, QTimer, Signal, QUrl
+from PySide6.QtCore import QEvent, QObject, Qt, QThread, QTimer, Signal, QUrl
 from PySide6.QtGui import QDesktopServices, QFont, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QApplication, QButtonGroup, QCheckBox, QComboBox, QDialog, QFileDialog, QFrame,
@@ -222,6 +222,7 @@ class PaginaChat(QWidget):
 
         topo.addWidget(QLabel("Conexão"), 1, 0)
         self.provedor = QComboBox()
+        self.provedor.setFocusPolicy(Qt.StrongFocus)
         self.provedor.addItem("Ollama (local)", "ollama")
         self.provedor.addItem("Conta Anthropic", "anthropic")
         self.provedor.setCurrentIndex(0 if cfg["provedor"] == "ollama" else 1)
@@ -992,10 +993,25 @@ class JanelaPrincipal(QMainWindow):
 # ============================================================
 # 10. INÍCIO
 # ============================================================
+class SemRodinha(QObject):
+    """
+    Impede que girar a rodinha do mouse por cima de uma caixa de seleção
+    troque a opção sem querer (ex.: Conexão mudando para "Conta Anthropic").
+    A rodinha só funciona depois de clicar na caixa.
+    """
+    def eventFilter(self, obj, ev):
+        if ev.type() == QEvent.Wheel and isinstance(obj, QComboBox) and not obj.hasFocus():
+            ev.ignore()
+            return True
+        return False
+
+
 def main():
     app = QApplication(sys.argv)
     app.setApplicationName("Painel Claude Code")
     app.setStyleSheet(ESTILO)
+    filtro = SemRodinha(app)
+    app.installEventFilter(filtro)
     janela = JanelaPrincipal()
     janela.show()
     sys.exit(app.exec())
