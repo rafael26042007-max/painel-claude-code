@@ -26,7 +26,8 @@ from PySide6.QtGui import QDesktopServices, QFont, QIcon, QKeySequence, QPixmap,
 from PySide6.QtWidgets import (
     QApplication, QButtonGroup, QCheckBox, QComboBox, QDialog, QFileDialog, QFrame,
     QGridLayout, QGroupBox, QHBoxLayout, QLabel, QLineEdit, QListWidget, QListWidgetItem,
-    QMainWindow, QMessageBox, QPlainTextEdit, QPushButton, QRadioButton, QScrollArea, QStackedWidget,
+    QMainWindow, QMessageBox, QPlainTextEdit, QPushButton, QRadioButton, QScrollArea, QSizePolicy,
+    QStackedWidget,
     QTextBrowser, QVBoxLayout, QWidget,
 )
 
@@ -304,6 +305,20 @@ class PaginaChat(QWidget):
         self.manter.setChecked(cfg.get("manter_carregado", True))
         self.manter.toggled.connect(self.guardar)
         topo.addWidget(self.manter, 2, 4)
+
+        # --- ferramentas (MCPs) liberadas: o Painel não tem como pedir permissão ---
+        topo.addWidget(QLabel("Ferramentas"), 3, 0)
+        self.caixa_ferramentas = QHBoxLayout()
+        self.caixa_ferramentas.setContentsMargins(0, 0, 0, 0)
+        linha_ferr = QWidget()
+        linha_ferr.setLayout(self.caixa_ferramentas)
+        topo.addWidget(linha_ferr, 3, 1, 1, 3)
+        recarregar = QPushButton("↻ Recarregar")
+        recarregar.setToolTip("Lê de novo os MCPs instalados (claude mcp add …)")
+        recarregar.clicked.connect(self.montar_ferramentas)
+        topo.addWidget(recarregar, 3, 4)
+        self.checks_ferramentas = {}
+        self.montar_ferramentas()
         topo.setColumnStretch(1, 1)
         topo.setColumnStretch(3, 1)
         # a grade de ajustes fica dentro de um painel que pode recolher
@@ -315,6 +330,7 @@ class PaginaChat(QWidget):
         resumo = QHBoxLayout()
         self.botao_ajustes = QPushButton("⚙ Ajustes ▾")
         self.botao_ajustes.clicked.connect(lambda: self.mostrar_ajustes(not self.area_ajustes.isVisible()))
+        self.botao_ajustes.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Fixed)   # não estica
         resumo.addWidget(self.botao_ajustes)
         self.resumo = QLabel("")
         self.resumo.setObjectName("sub")
@@ -324,6 +340,7 @@ class PaginaChat(QWidget):
         self.nova_mini.setToolTip("Nova conversa")
         self.nova_mini.clicked.connect(self.nova_conversa)
         resumo.addWidget(self.nova_mini)
+        resumo.addStretch(0)
         self.linha_resumo = QWidget()
         self.linha_resumo.setLayout(resumo)
         resumo.setContentsMargins(0, 0, 0, 0)
@@ -373,6 +390,32 @@ class PaginaChat(QWidget):
         self.adicionar("info", "Dica: digite `/nome-da-skill` no começo da mensagem para chamar uma skill direto.")
 
     # ---------- configuração ----------
+    def montar_ferramentas(self):
+        """Uma caixinha para cada MCP instalado. Marcado = liberado nas mensagens do Painel."""
+        while self.caixa_ferramentas.count():
+            w = self.caixa_ferramentas.takeAt(0).widget()
+            if w:
+                w.deleteLater()
+        self.checks_ferramentas = {}
+        liberadas = set(self.janela.cfg.get("ferramentas_liberadas") or [])
+        nomes = nucleo.ler_mcps(self.janela.cfg.get("cwd"))
+        if not nomes:
+            aviso = QLabel("Nenhum MCP instalado (ex.: claude mcp add --scope user blender uvx mcp-for-blender)")
+            aviso.setObjectName("sub")
+            aviso.setWordWrap(True)
+            aviso.setMinimumWidth(10)
+            self.caixa_ferramentas.addWidget(aviso, 1)
+            return
+        for nome in nomes:
+            c = QCheckBox(nome)
+            c.setChecked(nome in liberadas)
+            c.setToolTip(f"Libera as ferramentas mcp__{nome}__* sem pedir permissão\n"
+                         "e avisa o modelo que ele pode usá-las.")
+            c.toggled.connect(self.guardar)
+            self.caixa_ferramentas.addWidget(c)
+            self.checks_ferramentas[nome] = c
+        self.caixa_ferramentas.addStretch()
+
     def mostrar_ajustes(self, mostrar):
         """Abre/fecha a área de ajustes. Fechada, sobra só uma linha com o resumo."""
         self.area_ajustes.setVisible(mostrar)
@@ -388,7 +431,9 @@ class PaginaChat(QWidget):
         conexao = "Ollama" if cfg.get("provedor") == "ollama" else "Anthropic"
         modelo = cfg.get("modelo") or "padrão"
         forca = {"auto": "força auto"}.get(cfg.get("esforco", "auto"), f"força {cfg.get('esforco')}")
-        self.resumo.setText(f"{conexao} · {modelo} · {self.modo.currentText()} · {forca}")
+        ferr = cfg.get("ferramentas_liberadas") or []
+        extra = f" · 🔧 {', '.join(ferr)}" if ferr else ""
+        self.resumo.setText(f"{conexao} · {modelo} · {self.modo.currentText()} · {forca}{extra}")
 
     def escolher_pasta(self):
         d = QFileDialog.getExistingDirectory(self, "Pasta de trabalho", self.pasta.text())
@@ -419,6 +464,8 @@ class PaginaChat(QWidget):
         cfg["modo"] = self.modo.currentData()
         if hasattr(self, "esforco"):
             cfg["esforco"] = self.esforco.currentData()
+        if hasattr(self, "checks_ferramentas"):
+            cfg["ferramentas_liberadas"] = [n for n, c in self.checks_ferramentas.items() if c.isChecked()]
         nucleo.salvar_config(cfg)
         self.atualizar_resumo()
 

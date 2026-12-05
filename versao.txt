@@ -1,5 +1,4 @@
-1.6.0
-- A janela agora encolhe de verdade (dá para deixar do lado do Blender). Estreita, a barra lateral vira só ícones e os ajustes do chat recolhem numa linha com o resumo — clique em "⚙ Ajustes" para abrir.
-- Zoom do texto: Ctrl + = aumenta, Ctrl + - diminui, Ctrl + 0 volta ao normal.
-- O app lembra o tamanho, a posição e o zoom da janela quando você abre de novo.
-- Abas Skills, Instalar e Plugins reorganizadas para caber em janelas estreitas.
+1.6.1
+- Nova linha "Ferramentas" nos Ajustes: uma caixinha para cada MCP instalado (ex.: blender). Marcada, o Painel libera essas ferramentas sem pedir permissão e avisa o modelo que ele pode usá-las — ajuda muito os modelos locais (Ollama) a mexer no Blender em vez de mandar você copiar código.
+- Corrigido: o botão Atualizar às vezes dizia "já está na versão mais nova" por alguns minutos depois de uma atualização sair (cache do GitHub). Agora ele pergunta direto para a API do GitHub.
+- O botão "Ajustes" não estica mais a largura toda.

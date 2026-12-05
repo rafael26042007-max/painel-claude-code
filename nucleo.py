@@ -209,6 +209,55 @@ def _sem_janela():
 
 
 # ============================================================
+# 2a. MCPs INSTALADOS (ex.: blender) E FERRAMENTAS LIBERADAS
+# ============================================================
+NOME_MCP_OK = re.compile(r"^[A-Za-z0-9_.-]{1,64}$")
+
+
+def ler_mcps(cwd=None):
+    """
+    Nomes dos servidores MCP do Claude Code: os de usuário (claude mcp add --scope user)
+    e os da pasta de trabalho, lidos de ~/.claude.json. Não liga nenhum servidor.
+    """
+    try:
+        dados = json.loads((Path.home() / ".claude.json").read_text(encoding="utf-8"))
+    except Exception:  # noqa: BLE001
+        return []
+    nomes = set((dados.get("mcpServers") or {}).keys())
+    if cwd:
+        projetos = dados.get("projects") or {}
+        alvo = str(Path(cwd).expanduser().resolve())
+        for caminho, proj in projetos.items():
+            try:
+                if str(Path(caminho).resolve()) == alvo:
+                    nomes |= set((proj.get("mcpServers") or {}).keys())
+            except Exception:  # noqa: BLE001
+                pass
+    return sorted(n for n in nomes if NOME_MCP_OK.match(n))
+
+
+def opcoes_ferramentas(cfg):
+    """
+    Monta os argumentos para liberar os MCPs marcados no Painel:
+      --allowedTools mcp__blender   → usa sem pedir permissão (o Painel não tem como perguntar)
+      --append-system-prompt ...    → avisa o modelo (útil nos locais) que ele TEM essas ferramentas
+    """
+    nomes = [n for n in (cfg.get("ferramentas_liberadas") or []) if NOME_MCP_OK.match(n)]
+    if not nomes:
+        return []
+    regras = ",".join(f"mcp__{n}" for n in nomes)
+    lista = ", ".join(f"{n} (ferramentas mcp__{n}__*)" for n in nomes)
+    aviso = (
+        "IMPORTANTE: você está rodando no computador do usuário e TEM acesso direto a estas "
+        f"ferramentas conectadas e liberadas: {lista}. Quando o pedido envolver esses programas, "
+        "CHAME essas ferramentas você mesmo e faça o trabalho; não peça para o usuário copiar e "
+        "rodar código, e não diga que está desconectado sem antes tentar chamar a ferramenta. "
+        "Se uma ferramenta der erro, mostre a mensagem de erro exata."
+    )
+    return ["--allowedTools", regras, "--append-system-prompt", aviso]
+
+
+# ============================================================
 # 2b. FORÇA AUTOMÁTICA — escolhe o esforço olhando a mensagem
 # ============================================================
 _PALAVRAS_PESADAS = (
@@ -275,6 +324,7 @@ class ExecucaoClaude:
         esforco = cfg.get("esforco_efetivo")          # já resolvido pela janela (auto -> low/medium/high)
         if esforco in ESFORCOS and esforco != "auto":
             cmd += ["--effort", esforco]
+        cmd += opcoes_ferramentas(cfg)
 
         extra = ({"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.CREATE_NO_WINDOW}
                  if WINDOWS else {"start_new_session": True})

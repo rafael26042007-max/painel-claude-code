@@ -56,9 +56,35 @@ def _baixar(url, limite=50 * 1024 * 1024):
         return r.read(limite)
 
 
+def _ler_versao_remota():
+    """
+    Lê o versao.txt do GitHub.
+    1º pela API (responde a versão de agora); se falhar, pelo raw (que pode ficar
+    alguns minutos com uma cópia antiga em cache).
+    """
+    import json
+    try:
+        req = urllib.request.Request(
+            f"https://api.github.com/repos/{REPO}/contents/versao.txt?ref={RAMO}",
+            headers={"User-Agent": "painel-claude-code", "Accept": "application/vnd.github.raw"})
+        with urllib.request.urlopen(req, timeout=20) as r:
+            return r.read().decode("utf-8")
+    except Exception:  # noqa: BLE001
+        return _baixar(f"https://raw.githubusercontent.com/{REPO}/{RAMO}/versao.txt").decode("utf-8")
+
+
+def _commit_atual():
+    """ID do último commit do ramo (para baixar exatamente essa versão)."""
+    import json
+    req = urllib.request.Request(f"https://api.github.com/repos/{REPO}/commits/{RAMO}",
+                                 headers={"User-Agent": "painel-claude-code"})
+    with urllib.request.urlopen(req, timeout=20) as r:
+        return json.loads(r.read().decode("utf-8"))["sha"]
+
+
 def verificar():
     """Devolve (versão_remota, novidades) se houver atualização; senão None."""
-    texto = _baixar(f"https://raw.githubusercontent.com/{REPO}/{RAMO}/versao.txt").decode("utf-8")
+    texto = _ler_versao_remota()
     linhas = texto.splitlines()
     if not linhas:
         return None
@@ -73,7 +99,10 @@ def verificar():
 # ============================================================
 def aplicar():
     """Baixa o repositório e troca os arquivos do app. Devolve a lista de arquivos trocados."""
-    dados = _baixar(f"https://github.com/{REPO}/archive/refs/heads/{RAMO}.zip")
+    try:
+        dados = _baixar(f"https://github.com/{REPO}/archive/{_commit_atual()}.zip")
+    except Exception:  # noqa: BLE001
+        dados = _baixar(f"https://github.com/{REPO}/archive/refs/heads/{RAMO}.zip")
     tmp = Path(tempfile.mkdtemp(prefix="painel-update-"))
     try:
         with zipfile.ZipFile(io.BytesIO(dados)) as z:
