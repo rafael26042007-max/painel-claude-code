@@ -268,7 +268,13 @@ class PaginaChat(QWidget):
         topo.addWidget(self.esforco, 2, 1)
         dica_forca = QLabel("Automática: “opa” vai em baixa, pedidos de código em alta.")
         dica_forca.setObjectName("sub")
-        topo.addWidget(dica_forca, 2, 2, 1, 3)
+        topo.addWidget(dica_forca, 2, 2, 1, 2)
+        self.manter = QCheckBox("Manter modelo carregado")
+        self.manter.setToolTip("Ollama: aquece o modelo ao abrir, mantém na memória enquanto o app\n"
+                               "estiver aberto e libera a placa de vídeo ao fechar.")
+        self.manter.setChecked(cfg.get("manter_carregado", True))
+        self.manter.toggled.connect(self.guardar)
+        topo.addWidget(self.manter, 2, 4)
         topo.setColumnStretch(1, 1)
         topo.setColumnStretch(3, 1)
         lay.addLayout(topo)
@@ -331,8 +337,15 @@ class PaginaChat(QWidget):
             cfg["provedor"] = novo
             self.sessao = None  # sessão de um provedor não continua no outro
             self.atualizar_modelos(cfg.get(f"modelo_{novo}", "gemma4:26b" if novo == "ollama" else ""))
+        modelo_antes = cfg.get("modelo")
         cfg["modelo"] = self.modelo_atual()
         cfg[f"modelo_{novo}"] = cfg["modelo"]
+        manter_antes = cfg.get("manter_carregado", True)
+        if hasattr(self, "manter"):
+            cfg["manter_carregado"] = self.manter.isChecked()
+        if (modelo_antes != cfg["modelo"] or antigo != novo or manter_antes != cfg["manter_carregado"]) \
+                and hasattr(self.janela, "agendar_aquecimento"):
+            self.janela.agendar_aquecimento()
         cfg["modo"] = self.modo.currentData()
         if hasattr(self, "esforco"):
             cfg["esforco"] = self.esforco.currentData()
@@ -1030,6 +1043,11 @@ class JanelaPrincipal(QMainWindow):
         self.botao_update.clicked.connect(lambda: self.procurar_atualizacao(manual=True))
         lb.addWidget(self.botao_update)
         lb.addSpacing(8)
+        self.ollama_info = QLabel("")
+        self.ollama_info.setObjectName("sub")
+        self.ollama_info.setWordWrap(True)
+        self.ollama_info.setContentsMargins(14, 0, 10, 4)
+        lb.addWidget(self.ollama_info)
         self.info = QLabel("Procurando o Claude Code…")
         self.info.setObjectName("sub")
         self.info.setWordWrap(True)
@@ -1062,6 +1080,81 @@ class JanelaPrincipal(QMainWindow):
                   ok=self.atalhos_prontos, erro=lambda _: None)
         if self.cfg.get("auto_atualizar", True):
             QTimer.singleShot(1500, self.procurar_atualizacao)
+
+        # Ollama: aquecer ao abrir, manter carregado e mostrar o estado
+        self.aquecendo = False
+        self.espera_aquecer = QTimer(self, singleShot=True, interval=2000, timeout=self.aquecer_modelo)
+        self.manter_vivo = QTimer(self, interval=4 * 60 * 1000, timeout=self.renovar_modelo)
+        self.manter_vivo.start()
+        self.olhar_ollama = QTimer(self, interval=20 * 1000, timeout=self.atualizar_ollama_info)
+        self.olhar_ollama.start()
+        QTimer.singleShot(800, self.aquecer_modelo)
+
+    # ---------- Ollama: aquecer / manter / liberar ----------
+    def usando_ollama(self):
+        return self.cfg.get("provedor") == "ollama" and bool((self.cfg.get("modelo") or "").strip())
+
+    def agendar_aquecimento(self):
+        self.espera_aquecer.start()   # espera 2 s: se você trocar várias vezes, aquece só a última
+
+    def aquecer_modelo(self):
+        if not self.usando_ollama():
+            self.ollama_info.setText("")
+            return
+        if not self.cfg.get("manter_carregado", True):
+            if getattr(self, "modelo_aquecido", None):
+                rodar(self, nucleo.ollama_liberar, self.cfg["ollama_url"], self.modelo_aquecido,
+                      erro=lambda _: None)
+                self.modelo_aquecido = None
+            self.atualizar_ollama_info()
+            return
+        if self.aquecendo:
+            return self.agendar_aquecimento()
+        self.aquecendo = True
+        modelo = self.cfg["modelo"]
+        anterior = getattr(self, "modelo_aquecido", None)
+        if anterior and anterior != modelo:
+            # troca de modelo: tira o antigo da placa de vídeo antes de carregar o novo
+            rodar(self, nucleo.ollama_liberar, self.cfg["ollama_url"], anterior, erro=lambda _: None)
+        self.modelo_aquecido = modelo
+        self.ollama_info.setText(f"🔥 Aquecendo {modelo}…\n(a 1ª vez demora; pode ir digitando)")
+
+        def pronto(seg):
+            self.aquecendo = False
+            self.ollama_info.setText(f"✅ {modelo} pronto (aquecido em {formatar_tempo(seg)})")
+            QTimer.singleShot(3000, self.atualizar_ollama_info)
+
+        def falhou(msg):
+            self.aquecendo = False
+            self.ollama_info.setText(f"⚠ Não consegui aquecer o modelo.\nO Ollama está aberto?\n({msg[:80]})")
+        rodar(self, nucleo.aquecer, dict(self.cfg), ok=pronto, erro=falhou)
+
+    def renovar_modelo(self):
+        """A cada 4 min pede para o Ollama não descarregar o modelo."""
+        if self.usando_ollama() and self.cfg.get("manter_carregado", True) and not self.aquecendo:
+            rodar(self, nucleo.ollama_manter, self.cfg["ollama_url"], self.cfg["modelo"], erro=lambda _: None)
+
+    def atualizar_ollama_info(self):
+        if not self.usando_ollama() or self.aquecendo:
+            if not self.usando_ollama():
+                self.ollama_info.setText("")
+            return
+
+        def mostrar(lista):
+            if self.aquecendo:
+                return
+            if lista is None:
+                return self.ollama_info.setText("⚠ Ollama fechado")
+            alvo = next((m for m in lista if m["nome"] == self.cfg["modelo"]), None)
+            if not alvo:
+                return self.ollama_info.setText(f"💤 {self.cfg['modelo']} descarregado\n"
+                                                "(a próxima mensagem vai demorar)")
+            ctx = f" · contexto {formatar_tokens(alvo['contexto'])}" if alvo.get("contexto") else ""
+            txt = f"🧠 {alvo['nome']} na memória\n{alvo['gpu_pct']}% na GPU{ctx}"
+            if alvo["gpu_pct"] < 100:
+                txt += f"\n⚠ {100 - alvo['gpu_pct']}% está na CPU (lento). Diminua o contexto no Ollama."
+            self.ollama_info.setText(txt)
+        rodar(self, nucleo.ollama_status, self.cfg["ollama_url"], ok=mostrar, erro=lambda _: None)
 
     def atalhos_prontos(self, deu_certo):
         if deu_certo:
@@ -1120,6 +1213,8 @@ class JanelaPrincipal(QMainWindow):
             self.pag_skills.atualizar()
 
     def closeEvent(self, ev):
+        if self.cfg.get("manter_carregado", True) and getattr(self, "modelo_aquecido", None):
+            nucleo.ollama_liberar(self.cfg["ollama_url"], self.modelo_aquecido)  # devolve a GPU
         t = self.pag_chat.trabalho
         if t and t.isRunning():
             t.parar()

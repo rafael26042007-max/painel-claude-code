@@ -1,4 +1,5 @@
-1.4.0
-- Ícone novo do app (terminal ">_" com uma peça de quebra-cabeça), na janela, na barra de tarefas e na barra lateral.
-- No Windows, a barra de tarefas mostra o ícone do app em vez do ícone do Python.
-- Atalho "Painel Claude Code" com o ícone criado na Área de Trabalho e no Menu Iniciar (abre sem o aviso do .bat e dá para fixar na barra de tarefas).
+1.5.0
+- Ollama mais rápido: ao abrir, o app "aquece" o modelo (carrega e já deixa as instruções do Claude Code lidas). Assim a sua 1ª mensagem não espera minutos.
+- O modelo fica carregado enquanto o app estiver aberto, e a placa de vídeo é liberada quando você fecha o app ou troca de modelo.
+- Barra lateral mostra o estado do Ollama: aquecendo, pronto, quanto está na GPU e o contexto. Avisa se parte do modelo caiu na CPU.
+- Opção "Manter modelo carregado" (ao lado da Força) para ligar/desligar.

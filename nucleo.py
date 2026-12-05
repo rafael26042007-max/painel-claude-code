@@ -40,6 +40,7 @@ CONFIG_PADRAO = {
     "cwd": str(Path.home()),
     "modo": "auto",
     "esforco": "auto",                          # força: o app escolhe conforme a mensagem
+    "manter_carregado": True,                   # Ollama: aquece e mantém o modelo na memória
     "auto_atualizar": True,                     # confere atualização ao abrir
 }
 
@@ -95,6 +96,67 @@ def modelos_ollama(url):
             partes.append("nuvem")
         saida.append((m["name"], " · ".join(partes)))
     return sorted(saida)
+
+
+# ------------------------------------------------------------
+# Ollama: carregar, manter carregado e liberar o modelo
+# ------------------------------------------------------------
+def _ollama_post(url, rota, corpo, timeout=600):
+    req = urllib.request.Request(url.rstrip("/") + rota, data=json.dumps(corpo).encode("utf-8"),
+                                 headers={"Content-Type": "application/json"})
+    with urllib.request.urlopen(req, timeout=timeout) as r:
+        return r.read()
+
+
+def ollama_manter(url, modelo, tempo="30m"):
+    """Carrega o modelo (se precisar) e pede para o Ollama mantê-lo na memória por 'tempo'.
+    Sem 'prompt', o Ollama só carrega — não gera nada."""
+    _ollama_post(url, "/api/generate", {"model": modelo, "keep_alive": tempo})
+
+
+def ollama_liberar(url, modelo):
+    """Tira o modelo da memória da placa de vídeo agora (keep_alive = 0)."""
+    try:
+        _ollama_post(url, "/api/generate", {"model": modelo, "keep_alive": 0}, timeout=10)
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def ollama_status(url):
+    """O que está carregado agora (GET /api/ps): [{nome, gpu_pct, contexto}]."""
+    try:
+        with urllib.request.urlopen(url.rstrip("/") + "/api/ps", timeout=4) as r:
+            dados = json.loads(r.read().decode("utf-8"))
+    except Exception:  # noqa: BLE001
+        return None
+    saida = []
+    for m in dados.get("models", []):
+        total, vram = m.get("size") or 0, m.get("size_vram") or 0
+        saida.append({"nome": m.get("name", "?"),
+                      "gpu_pct": round(100 * vram / total) if total else 0,
+                      "contexto": m.get("context_length")})
+    return saida
+
+
+def aquecer(cfg):
+    """
+    Deixa o modelo pronto antes da sua primeira mensagem:
+      1) carrega o modelo na memória e pede para mantê-lo por 30 min;
+      2) manda uma mensagem curtinha pelo Claude Code, em segundo plano, para o Ollama
+         já ler e guardar as instruções do Claude Code (que são o que mais demora).
+    Devolve o tempo gasto em segundos.
+    """
+    import time as _t
+    inicio = _t.monotonic()
+    modelo = (cfg.get("modelo") or "").strip()
+    if not modelo:
+        raise ValueError("Escolha um modelo do Ollama.")
+    ollama_manter(cfg.get("ollama_url") or "http://localhost:11434", modelo)
+    c = dict(cfg, esforco_efetivo="low", modo="dontAsk")
+    exe = ExecucaoClaude("Responda apenas: ok", c)
+    for _ in exe.eventos():
+        pass
+    return _t.monotonic() - inicio
 
 
 # Modelos da conta Anthropic: (o que vai no --model, descrição)
