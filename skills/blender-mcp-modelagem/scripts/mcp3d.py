@@ -70,15 +70,37 @@ def _girar_para_eixo(bm, eixo):
 # ============================================================
 # 2. COLEÇÕES, OBJETOS E SEGURANÇA
 # ============================================================
-def colecao(nome):
-    """Pega (ou cria) uma coleção dentro da cena atual."""
+def colecao(nome, dentro_de=None):
+    """Pega (ou cria) uma coleção. Com dentro_de="V8", ela fica DENTRO da coleção V8 (subpasta)."""
     cena = bpy.context.scene
     col = bpy.data.collections.get(nome)
     if col is None:
         col = bpy.data.collections.new(nome)
-    if col.name not in [c.name for c in cena.collection.children_recursive]:
-        cena.collection.children.link(col)
+    if dentro_de is None:
+        if col.name not in [c.name for c in cena.collection.children_recursive]:
+            cena.collection.children.link(col)
+        return col
+    pai = colecao(dentro_de) if isinstance(dentro_de, str) else dentro_de
+    if col.name not in pai.children:
+        for outro in [cena.collection] + list(bpy.data.collections):
+            if outro != pai and col.name in outro.children:
+                outro.children.unlink(col)
+        pai.children.link(col)
     return col
+
+
+def mover_para_colecao(alvos, nome, dentro_de=None):
+    """Move objetos para a coleção 'nome' (tira das outras). Não mexe em posição nem animação."""
+    destino = colecao(nome, dentro_de)
+    lista = alvos if isinstance(alvos, (list, tuple)) else [alvos]
+    for a in lista:
+        o = obj(a) if isinstance(a, str) else a
+        for velha in list(o.users_collection):
+            if velha != destino:
+                velha.objects.unlink(o)
+        if o.name not in destino.objects:
+            destino.objects.link(o)
+    return destino
 
 
 def _objeto_de_bmesh(nome, bm, col, centro_mm=(0, 0, 0)):
@@ -984,7 +1006,8 @@ CRIAR   cilindro(nome, diametro, altura, centro, eixo) · tubo(nome, d_ext, d_in
         engrenagem(nome, dentes, modulo, espessura, furo, centro, eixo)
         posicoes_circulo(qtd, diametro, centro, plano)            (todas aceitam col="NomeDaColeção")
 OPERAR  boolean(alvo, cortador, "DIFFERENCE"|"UNION"|"INTERSECT") · furo(alvo, d, prof, centro, eixo)
-        juntar(nome, [objs]) · apagar(obj) · esconder(*nomes) · mostrar(*nomes) · colecao(nome)
+        juntar(nome, [objs]) · apagar(obj) · esconder(*nomes) · mostrar(*nomes)
+        colecao(nome, dentro_de="V8") · mover_para_colecao(objs, nome, dentro_de)
 POSIÇÃO posicionar(o, x, y, z) · mover(objs, dx, dy, dz) · girar(o, x, y, z graus) · origem_em(o, ponto)
 ACABAR  material(nome, pronto="aluminio"|"aco_escuro"|...) · aplicar_material(objs, mat) · bevel(o, largura) · suavizar(o)
 CONFERIR medidas(o) · relatorio(colecao_ou_lista) · conferir(o, x=, y=, z=) · distancia(a, b)

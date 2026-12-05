@@ -102,7 +102,7 @@ Diga também: o que ficou diferente e por quê, o que foi escondido/apagado, e s
 | Grupo | Funções |
 |---|---|
 | Criar | `cilindro(nome, diametro, altura, centro, eixo)` · `tubo(nome, d_ext, d_int, altura, centro, eixo)` · `caixa(nome, x, y, z, centro)` · `esfera(nome, d, centro)` · `torus(nome, d_central, d_tubo, centro, eixo)` · `prisma_hexagonal(nome, entre_faces, altura, centro, eixo)` · `perfil_extrudado(nome, pontos, espessura, centro, plano)` · `engrenagem(nome, dentes, modulo, espessura, furo, centro, eixo)` · `posicoes_circulo(qtd, diametro, centro, plano)` |
-| Operar | `boolean(alvo, cortador, "DIFFERENCE"/"UNION"/"INTERSECT")` · `furo(alvo, d, profundidade, centro, eixo)` · `juntar(nome, [objs])` · `apagar(obj)` · `esconder(*nomes)` · `mostrar(*nomes)` · `colecao(nome)` |
+| Operar | `boolean(alvo, cortador, "DIFFERENCE"/"UNION"/"INTERSECT")` · `furo(alvo, d, profundidade, centro, eixo)` · `juntar(nome, [objs])` · `apagar(obj)` · `esconder(*nomes)` · `mostrar(*nomes)` · `colecao(nome, dentro_de=)` · `mover_para_colecao(objs, nome, dentro_de=)` |
 | Posição | `posicionar(obj, x, y, z)` · `mover(objs, dx, dy, dz)` · `girar(obj, x, y, z)` (graus) · `origem_em(obj, ponto)` |
 | Acabar | `material(nome, cor, metalico, rugosidade, pronto)` · `aplicar_material(objs, mat)` · `bevel(obj, largura)` · `suavizar(obj)` |
 | Conferir | `medidas(obj)` · `relatorio(coleção ou lista)` · `conferir(obj, x=, y=, z=)` · `distancia(a, b)` |

@@ -316,6 +316,9 @@ Testada no Blender 5.3 em volta do V8 da receita 7, **com o motor animado**: em 
 as 49 peças que se movem não encostam no bloco, cabeçotes, tampas nem cárter (`encostos` = 0), e as
 malhas saem sem arestas abertas. Cada bloco abaixo = uma chamada.
 
+Tudo fica organizado **dentro da coleção V8**, em subpastas:
+`V8/Bloco`, `V8/Cabecotes`, `V8/Tampas_Valvulas`, `V8/Carter` e `V8/Corte` (a caixa escondida do corte).
+
 Medidas amarradas ao V8 da receita 7 (mesmo centro, ângulos e posição dos cilindros):
 - `deck = 222` mm do eixo do virabrequim (pistão no ponto morto superior chega a 218: sobra 4 mm).
 - Camisas Ø87 (pistão Ø86); cavidade do virabrequim com raio 95 (biela + braços chegam a ~86).
@@ -325,46 +328,55 @@ Medidas amarradas ao V8 da receita 7 (mesmo centro, ângulos e posição dos cil
 **Etapa 1 — bloco:**
 ```python
 import mcp3d as m
-COL = "V8_Carcaca"
 YS_A, YS_B = [11, 111, 211, 311], [35, 135, 235, 335]     # y (mm) dos cilindros das fileiras A e B (receita 7)
-m.colecao(COL)
-m.bloco_motor_v(COL, YS_A, YS_B, centro=(0, 0, 150), angulo_banco=45, diametro=86, deck=222)
+col = m.colecao("Bloco", dentro_de="V8")                   # subpasta dentro do V8
+m.bloco_motor_v(col, YS_A, YS_B, centro=(0, 0, 150), angulo_banco=45, diametro=86, deck=222)
 m.relatorio(["Bloco"])
 ```
 
 **Etapa 2 — cabeçotes, tampas e cárter:**
 ```python
 import mcp3d as m
-COL = "V8_Carcaca"
 YS_A, YS_B = [11, 111, 211, 311], [35, 135, 235, 335]
-m.cabecotes_v(COL, YS_A, YS_B, centro=(0, 0, 150), angulo_banco=45, deck=222)
-m.carter(COL, YS_A, YS_B, centro=(0, 0, 150))
-m.relatorio(COL)
+m.cabecotes_v(m.colecao("Cabecotes", dentro_de="V8"), YS_A, YS_B, centro=(0, 0, 150), angulo_banco=45, deck=222)
+m.mover_para_colecao(["Tampa_Valvulas_A", "Tampa_Valvulas_B"], "Tampas_Valvulas", dentro_de="V8")
+m.carter(m.colecao("Carter", dentro_de="V8"), YS_A, YS_B, centro=(0, 0, 150))
+m.relatorio(["Cabecote_A", "Cabecote_B", "Tampa_Valvulas_A", "Tampa_Valvulas_B", "Carter"])
 ```
 
 **Etapa 3 — materiais e corte de vitrine:**
 ```python
 import mcp3d as m
+CARCACA = ["Bloco", "Cabecote_A", "Cabecote_B", "Tampa_Valvulas_A", "Tampa_Valvulas_B", "Carter"]
 m.aplicar_material("Bloco", m.material("Ferro_Fundido", cor=(0.32, 0.33, 0.34), metalico=0.6, rugosidade=0.6))
 m.aplicar_material(["Cabecote_A", "Cabecote_B"], m.material("Aluminio", pronto="aluminio"))
 m.aplicar_material(["Tampa_Valvulas_A", "Tampa_Valvulas_B"], m.material("Tinta_Vermelha", cor=(0.55, 0.03, 0.02), metalico=0.2, rugosidade=0.3))
 m.aplicar_material("Carter", m.material("Aco_Escuro", pronto="aco_escuro"))
-m.corte_ao_vivo(["Bloco", "Cabecote_A", "Cabecote_B", "Tampa_Valvulas_A", "Tampa_Valvulas_B", "Carter"], ate_y=173)
+m.corte_ao_vivo(CARCACA, ate_y=173, col=m.colecao("Corte", dentro_de="V8"))
 print("corte ligado em", m.corte(True), "peças")
 ```
 
-**Etapa 4 — prova de que nada bate (com o motor animado) e salvar:**
+**Etapa 4 — prova de que nada bate (com o motor animado), organização e salvar:**
 ```python
 import mcp3d as m
+CARCACA = ["Bloco", "Cabecote_A", "Cabecote_B", "Tampa_Valvulas_A", "Tampa_Valvulas_B", "Carter"]
+MOVEIS = [o for o in m.bpy.data.collections["V8"].all_objects
+          if o.type == "MESH" and o.name not in CARCACA and o.name != "Corte_Caixa"]
 # nada que se move pode encostar na carcaça, em nenhum quadro da volta
-m.encostos("V8", "V8_Carcaca", quadros=list(range(1, 49, 2)))
+m.encostos(MOVEIS, CARCACA, quadros=list(range(1, 49, 2)))
+for c in m.bpy.data.collections["V8"].children:
+    print(f"V8/{c.name}: {len(c.objects)}")
 print("salvo:", m.salvar())
 ```
 
-Esperado na etapa 4: `[encostos] 49 móveis × 6 fixos em 24 quadro(s): 0 encosto(s) → OK`.
-(Se o motor ainda não estiver animado, rode sem `quadros=` para checar só a posição atual.)
+Esperado na etapa 4: `[encostos] 49 móveis × 6 fixos em 24 quadro(s): 0 encosto(s) → OK` e as subpastas
+`V8/Virabrequim, Pistoes, Aneis, Pinos, Bielas, Bloco, Cabecotes, Tampas_Valvulas, Carter, Corte`
+(as 5 primeiras existem se o motor já foi organizado; se não, as peças móveis ficam soltas no V8 — tudo bem).
+Se o motor ainda não estiver animado, rode sem `quadros=` para checar só a posição atual.
+
+Importante: no `encostos`, separe **móveis** de **fixos**. Não use a coleção V8 inteira dos dois lados:
+bloco e cabeçote encostam de propósito no deck e apareceriam como "encosto".
 
 O **corte de vitrine** é um modificador "Corte" em cada peça da carcaça: tira a metade da frente (y < 173)
 sem apagar nada. Desligar/ligar: `m.corte(False)` / `m.corte(True)` — ou o ícone de tela do modificador
-"Corte" no painel de modificadores. A caixa que corta (`Corte_Caixa`) fica escondida.
-`encostos()` desliga o corte sozinho enquanto confere e liga de novo no fim.
+"Corte" no painel de modificadores. `encostos()` desliga o corte sozinho enquanto confere e liga de novo no fim.
