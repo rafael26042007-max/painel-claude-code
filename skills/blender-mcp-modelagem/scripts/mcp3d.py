@@ -27,7 +27,7 @@ import bmesh
 import bpy
 from mathutils import Matrix, Vector
 
-VERSAO = "1.1"
+VERSAO = "1.2.1"
 
 
 def mm(valor):
@@ -393,6 +393,7 @@ def origem_em(alvo, ponto_mm):
     """Muda a origem para 'ponto_mm' (coordenadas do mundo) SEM mexer na peça.
     Ex.: biela com origem no centro do olhal de cima, para girar em volta do pino."""
     o = obj(alvo) if isinstance(alvo, str) else alvo
+    bpy.context.view_layer.update()          # matrix_world só fica certa depois de atualizar a cena
     novo = _vec_mm(ponto_mm)
     local = o.matrix_world.inverted() @ novo
     o.data.transform(Matrix.Translation(-local))
@@ -632,6 +633,8 @@ def pistao_completo(prefixo, col, diametro=86, altura=60, d_pino=22, comp_pino=7
     furo(pist, d_pino, diametro + 14, centro=(0, 0, 0), eixo="Y")
     aneis = [tubo(f"{prefixo}_Anel_{k + 1}", diametro, diametro - 3.6, 1.4, centro=(0, 0, z), col=col, segmentos=segmentos)
              for k, z in enumerate(zs)]
+    for anel in aneis:
+        origem_em(anel, (0, 0, 0))   # origem no CENTRO DO PINO, igual ao pistão: posicionar pelo pino leva o anel junto
     pino = cilindro(f"{prefixo}_Pino", d_pino - 0.1, comp_pino, eixo="Y", col=col, segmentos=32)
     bevel(pist, 0.5)
     for o in [pist, pino, *aneis]:
@@ -786,7 +789,136 @@ def montar_cilindro(pecas_pistao, biela, centro_moente, angulo_cilindro, centro_
 
 
 # ============================================================
-# 10. AJUDA
+# 10. CARCAÇA DO MOTOR EM V (bloco, cabeçotes, cárter) E CORTE AO VIVO
+# ============================================================
+# Mesma convenção do motor: virabrequim no eixo Y, centro em 'centro'; fileira A em -angulo_banco e
+# B em +angulo_banco (graus, em volta de Y). 's' = distância ao longo do eixo do cilindro, a partir do
+# eixo do virabrequim. Medidas em mm.
+
+def _alinhar_ao_cilindro(o, angulo, y, s_meio, centro):
+    """Gira o objeto para o eixo do cilindro e põe o meio dele em 's_meio' (mm) desse eixo."""
+    C = Vector(centro)
+    C.y = y
+    pos = C + _direcao(angulo) * s_meio
+    o.rotation_euler = (0, math.radians(angulo), 0)
+    o.location = _vec_mm(pos)
+    bpy.context.view_layer.update()
+    return o
+
+
+def _extensao_y(ys_a, ys_b, diametro, parede):
+    todos = list(ys_a) + list(ys_b)
+    return min(todos) - diametro / 2 - parede - 8, max(todos) + diametro / 2 + parede + 8
+
+
+def bloco_motor_v(col, ys_a, ys_b, centro=(0, 0, 150), angulo_banco=45, diametro=86, deck=222,
+                  parede=9, raio_carcaca=95, d_mancal=60, nome="Bloco"):
+    """
+    Bloco em V: duas "torres" inclinadas (uma por fileira) + carcaça do virabrequim, com:
+      • um furo (camisa) por cilindro, Ø diametro+1, do fundo até o 'deck' (topo, em s);
+      • cavidade do virabrequim (cilindro no eixo Y, raio 'raio_carcaca') aberta embaixo para o cárter;
+      • furo dos mancais (Ø d_mancal+1) atravessando as paredes da frente e de trás.
+    ys_a / ys_b = y (mm) de cada cilindro das fileiras A e B.
+    Devolve o objeto. Trilho do cárter (base do bloco) fica em z = centro_z - raio_carcaca - 5.
+    """
+    cx, cy, cz = centro
+    y0, y1 = _extensao_y(ys_a, ys_b, diametro, parede)
+    comp = y1 - y0
+    ym = (y0 + y1) / 2
+    largura = diametro + 2 * parede + 6
+    z_trilho = cz - raio_carcaca - 5
+    alto_carc = cz + 60 - z_trilho
+    b = caixa(nome, 2 * (raio_carcaca + parede), comp, alto_carc, centro=(cx, ym, z_trilho + alto_carc / 2), col=col)
+    for ang in (-angulo_banco, angulo_banco):
+        t = caixa("_torre", largura, comp, deck, col=col)
+        _alinhar_ao_cilindro(t, ang, ym, deck / 2, centro)
+        boolean(b, t, "UNION")
+    # cavidade do virabrequim (paredes da frente e de trás ficam) + abertura de baixo
+    interno = comp - 2 * parede
+    boolean(b, cilindro("_cavidade", 2 * raio_carcaca, interno, centro=(cx, ym, cz), eixo="Y", col=col))
+    boolean(b, caixa("_abertura", 2 * raio_carcaca, interno, cz - z_trilho + 1,
+                     centro=(cx, ym, (z_trilho + cz) / 2 - 0.5), col=col))
+    boolean(b, cilindro("_mancais", d_mancal + 1, comp + 2, centro=(cx, ym, cz), eixo="Y", col=col))
+    # camisas (furos dos cilindros): do meio da cavidade até passar o deck
+    s_ini = 40
+    for ang, ys in ((-angulo_banco, ys_a), (angulo_banco, ys_b)):
+        for y in ys:
+            f = cilindro("_camisa", diametro + 1, deck + 1 - s_ini, col=col)
+            _alinhar_ao_cilindro(f, ang, y, (deck + 1 + s_ini) / 2, centro)
+            boolean(b, f)
+    bevel(b, 1.5)
+    return b
+
+
+def cabecotes_v(col, ys_a, ys_b, centro=(0, 0, 150), angulo_banco=45, diametro=86, deck=222, parede=9,
+                altura_cabecote=55, altura_tampa=38):
+    """Cabeçote + tampa de válvulas em cada fileira, apoiados no deck. Devolve dict com os 4 objetos."""
+    y0, y1 = _extensao_y(ys_a, ys_b, diametro, parede)
+    comp, ym = y1 - y0, (y0 + y1) / 2
+    largura = diametro + 2 * parede + 6
+    feitos = {}
+    for letra, ang in (("A", -angulo_banco), ("B", angulo_banco)):
+        c = caixa(f"Cabecote_{letra}", largura, comp, altura_cabecote, col=col)
+        _alinhar_ao_cilindro(c, ang, ym, deck + altura_cabecote / 2, centro)
+        bevel(c, 2.0)
+        t = caixa(f"Tampa_Valvulas_{letra}", largura - 18, comp - 24, altura_tampa, col=col)
+        _alinhar_ao_cilindro(t, ang, ym, deck + altura_cabecote + altura_tampa / 2, centro)
+        bevel(t, 8.0, segmentos=4)
+        suavizar(t, 40)
+        feitos[c.name], feitos[t.name] = c, t
+    return feitos
+
+
+def carter(col, ys_a, ys_b, centro=(0, 0, 150), diametro=86, parede=9, raio_carcaca=95, profundidade=45,
+           espessura=4, nome="Carter"):
+    """Cárter (bandeja de óleo) oca, aberta em cima, encostada no trilho do bloco."""
+    cx, cy, cz = centro
+    y0, y1 = _extensao_y(ys_a, ys_b, diametro, parede)
+    comp, ym = y1 - y0, (y0 + y1) / 2
+    z_trilho = cz - raio_carcaca - 5
+    larg = 2 * (raio_carcaca + parede)
+    o = caixa(nome, larg, comp, profundidade, centro=(cx, ym, z_trilho - profundidade / 2), col=col)
+    boolean(o, caixa("_oco", larg - 2 * espessura, comp - 2 * espessura, profundidade,
+                     centro=(cx, ym, z_trilho - profundidade / 2 + espessura + 0.5), col=col))
+    bevel(o, 3.0)
+    return o
+
+
+def corte_ao_vivo(alvos, ate_y, col=None, nome_caixa="Corte_Caixa"):
+    """
+    Corte de "vitrine": tira a parte da frente (y menor que 'ate_y', mm) das peças, SEM apagar nada.
+    É um modificador Boolean ao vivo chamado "Corte" em cada peça; ligue/desligue com corte(True/False).
+    """
+    objs = [obj(a) if isinstance(a, str) else a for a in alvos]
+    if col is None:
+        col = objs[0].users_collection[0]
+    mins, maxs = zip(*[_caixa_mundo(o) for o in objs])
+    x0, x1 = min(v.x for v in mins) * 1000 - 20, max(v.x for v in maxs) * 1000 + 20
+    z0, z1 = min(v.z for v in mins) * 1000 - 20, max(v.z for v in maxs) * 1000 + 20
+    yini = min(v.y for v in mins) * 1000 - 20
+    cx_ = caixa(nome_caixa, x1 - x0, ate_y - yini, z1 - z0, centro=((x0 + x1) / 2, (yini + ate_y) / 2, (z0 + z1) / 2), col=col)
+    cx_.display_type = "WIRE"
+    cx_.hide_render = True
+    cx_.hide_set(True)
+    for o in objs:
+        m = o.modifiers.get("Corte") or o.modifiers.new("Corte", "BOOLEAN")
+        m.operation, m.solver, m.object = "DIFFERENCE", "EXACT", cx_
+    return cx_
+
+
+def corte(ligado=True):
+    """Liga/desliga o corte de vitrine em todas as peças que têm o modificador "Corte"."""
+    n = 0
+    for o in bpy.data.objects:
+        m = o.modifiers.get("Corte") if o.type == "MESH" else None
+        if m is not None:
+            m.show_viewport = m.show_render = ligado
+            n += 1
+    return n
+
+
+# ============================================================
+# 11. AJUDA
 # ============================================================
 def ajuda():
     return f"""mcp3d {VERSAO} carregado. Medidas e posições em MILÍMETROS.

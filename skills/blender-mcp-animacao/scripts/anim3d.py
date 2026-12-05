@@ -25,7 +25,7 @@ import math
 import bpy
 from mathutils import Matrix, Vector
 
-VERSAO = "1.0"
+VERSAO = "1.0.1"
 
 
 def mm(v):
@@ -348,18 +348,35 @@ def conferir_motor(cilindros, virabrequim="Virabrequim", centro=(0, 0, 150), cur
     atual = cena.frame_current
     for q in quadros:
         quadro(q)
+        giro = vira.matrix_world.to_3x3().normalized()          # só a rotação: não depende de onde está a origem
         for c in cilindros:
-            # moente no referencial do virabrequim (parado) → mundo (girado)
-            local = _direcao(c["angulo_moente"]) * mm(r)
-            local.y = mm(c["y"]) - vira.location.y
-            moente = (vira.matrix_world @ local) * 1000
+            C = Vector(centro)
+            C.y = c["y"]
+            moente = C + (giro @ (_direcao(c["angulo_moente"]) * r))
             b = obj(c["biela"])
             olhal = (b.matrix_world @ Vector((0, 0, -mm(entre_centros)))) * 1000
             pior = max(pior, (olhal - moente).length)
+    # anéis: têm que ficar nas canaletas (acima do pino), não no centro do pino
+    aneis_errados = []
+    for c in cilindros:
+        pist = next((obj(n) for n in c["pecas"] if n.endswith("_Pistao")), None)
+        if pist is None:
+            continue
+        inv = pist.matrix_world.inverted()
+        for n in c["pecas"]:
+            if "_Anel_" not in n:
+                continue
+            o = obj(n)
+            centro_local = sum((Vector(v) for v in o.bound_box), Vector()) / 8
+            rel = inv @ (o.matrix_world @ centro_local)
+            if rel.z * 1000 < 5 or abs(rel.x) > 1e-4 or abs(rel.y) > 1e-4:
+                aneis_errados.append(f"{n} (z={rel.z * 1000:.1f} mm)")
     quadro(atual)
-    ok = pior < 0.1
-    print(f"[conferir_motor] {len(quadros)} quadros × {len(cilindros)} cilindros: maior erro = {pior:.3f} mm → "
-          f"{'OK' if ok else 'ERRO'}")
+    ok = pior < 0.1 and not aneis_errados
+    print(f"[conferir_motor] {len(quadros)} quadros × {len(cilindros)} cilindros: maior erro biela/moente = {pior:.3f} mm"
+          f" | anéis fora da canaleta: {len(aneis_errados)} → {'OK' if ok else 'ERRO'}")
+    if aneis_errados:
+        print("   anéis errados:", ", ".join(aneis_errados[:6]), "..." if len(aneis_errados) > 6 else "")
     return ok
 
 
