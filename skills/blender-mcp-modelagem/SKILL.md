@@ -11,7 +11,7 @@ Você **faz o trabalho**: chama `mcp__blender__execute_blender_code` e as outras
 
 Arquivos desta skill (leia quando precisar):
 - `scripts/mcp3d.py` — biblioteca de funções (medidas em **mm**). Carregada no Blender na Etapa 0.
-- `references/receitas.md` — 5 receitas testadas (pistão+biela, parafuso, flange, engrenagens, caixa) + método para peças novas.
+- `references/receitas.md` — receitas testadas (pistão+biela, parafuso, flange, engrenagens, caixa, **motor V8 completo**) + método para peças novas.
 - `references/erros-comuns.md` — o que fazer quando der erro ou o resultado não bater.
 
 ---
@@ -107,6 +107,7 @@ Diga também: o que ficou diferente e por quê, o que foi escondido/apagado, e s
 | Acabar | `material(nome, cor, metalico, rugosidade, pronto)` · `aplicar_material(objs, mat)` · `bevel(obj, largura)` · `suavizar(obj)` |
 | Conferir | `medidas(obj)` · `relatorio(coleção ou lista)` · `conferir(obj, x=, y=, z=)` · `distancia(a, b)` |
 | Arquivo | `arquivo_aberto()` · `ja_esta_aberto(caminho)` · `salvar()` · `enquadrar_camera(alvos)` · `motor_render("EEVEE")` |
+| Motor | `pistao_completo(prefixo, col)` · `biela_completa(nome, col)` · `virabrequim(nome, col, angulos_moentes)` · `centros_moentes(angulos)` · `montar_cilindro(pecas, biela, centro_moente, angulo_cilindro, centro_vira)` · `esconder_colecao(nome)` — ver receita 7 |
 
 Todas as funções de criação aceitam `col="NomeDaColeção"`. Criar de novo um objeto com o mesmo nome
 **na mesma coleção** substitui o antigo (bom para refazer uma peça).
@@ -126,6 +127,12 @@ Todas as funções de criação aceitam `col="NomeDaColeção"`. Criar de novo u
 - Duas peças unidas **não** podem ter faces exatamente no mesmo plano: deixe uma 0,1–0,2 mm diferente.
 - Faça todos os booleans **antes** do bevel.
 - Muitos furos iguais: um `furo()` por posição de `posicoes_circulo()`.
+
+## Motores com vários cilindros
+
+Nunca calcule à mão a posição dos pistões nem o ângulo das bielas: use `virabrequim` + `montar_cilindro`
+(receita 7). Ela devolve `erro_no_moente` — tem que dar ~0. Cada chamada do MCP começa vazia: recalcule os
+centros com `centros_moentes(...)` em vez de tentar reaproveitar variáveis da etapa anterior.
 
 ## Quando o pedido é grande
 

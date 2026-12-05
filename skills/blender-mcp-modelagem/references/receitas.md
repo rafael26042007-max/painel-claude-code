@@ -14,6 +14,7 @@ Cada receita começa com `import mcp3d as m`. **Mande uma etapa por chamada** de
 4. Par de engrenagens engrenadas
 5. Caixa oca com tampa
 6. Como pensar uma peça nova (método)
+7. Motor V8 a 90° com virabrequim (usa as funções de motor)
 
 ---
 
@@ -225,3 +226,83 @@ m.enquadrar_camera([o for o in bpy.data.objects if o.type == "MESH" and not o.hi
 5. **Acabamento por último**: bevel → suavizar → materiais. Bevel antes de boolean atrapalha o boolean.
 6. **Posicione no fim**: monte tudo em volta de um ponto fácil (ex.: o pino) e use `mover()` se o pedido
    pedir outra altura.
+
+---
+
+## 7. Motor V8 a 90° (virabrequim plano) — 8 pistões, 8 bielas, virabrequim
+
+Testada no Blender 5.3 rodando **cada etapa numa chamada separada** (como no MCP): encaixe de todas as
+bielas no moente com erro 0,0 mm e malhas limpas. Usa as funções de motor da mcp3d, que já fazem a
+conta de onde cada pistão fica e o ângulo de cada biela — **não calcule isso na mão**.
+
+Convenções:
+- O **virabrequim corre no eixo Y**; centro em (0, 0, 150) mm.
+- Fileira **A** inclinada **-45°** e fileira **B** **+45°** (V de 90°), girando em volta de Y.
+- Virabrequim plano: moentes a **0°, 180°, 180°, 0°**. Curso 86 mm (raio 43), biela de 145 mm entre centros.
+- Cada moente recebe **duas bielas** lado a lado (A e B), 22 mm cada, 1 mm de folga entre elas.
+- Nomes: `A1_Pistao`, `A1_Anel_1..3`, `A1_Pino`, `A1_Biela` … até `B4_…`, e `Virabrequim`.
+
+**Etapa 0 — preparar** (esconde o que já existe, sem apagar):
+```python
+import mcp3d as m
+# deixa a cena limpa SEM apagar nada do usuário
+for c in ("Motor_Teste", "Fixadores", "Collection"):
+    print(c, "→ escondidos:", m.esconder_colecao(c))
+m.colecao("V8")
+```
+
+**Etapa 1 — virabrequim:**
+```python
+import mcp3d as m
+COL, CENTRO, ANGULOS = "V8", (0, 0, 150), [0, 180, 180, 0]
+vira, moentes = m.virabrequim("Virabrequim", COL, ANGULOS, curso=86, passo=100, centro=CENTRO)
+m.aplicar_material(vira, m.material("Aco_Forjado", pronto="aco"))
+print("moentes (mm):", moentes)
+m.relatorio(["Virabrequim"])
+```
+
+**Etapas 2 a 5 — um par de cilindros por moente.** Mande o MESMO código 4 vezes, trocando só `K = 1` por 2, 3 e 4.
+Confira que todas as linhas terminam em `OK`:
+```python
+import mcp3d as m
+K = 1                                   # número do moente: 1, 2, 3 ou 4 (uma chamada para cada)
+COL, CENTRO, ANGULOS, ESP = "V8", (0, 0, 150), [0, 180, 180, 0], 22
+mx, my, mz = m.centros_moentes(ANGULOS, curso=86, passo=100, centro=CENTRO)[K - 1]
+for banco, angulo, dy in (("A", -45, -(ESP / 2 + 1)), ("B", +45, +(ESP / 2 + 1))):
+    nome = f"{banco}{K}"
+    pecas = m.pistao_completo(nome, COL)
+    biela = m.biela_completa(f"{nome}_Biela", COL, espessura=ESP)
+    pino, ang, erro = m.montar_cilindro(pecas, biela, (mx, my + dy, mz), angulo, CENTRO)
+    print(f"{nome}: pino={pino} biela={ang}° erro_no_moente={erro} mm  → {'OK' if erro < 0.1 else 'ERRO'}")
+```
+
+**Etapa 6 — materiais, câmera, contagem e salvar:**
+```python
+import mcp3d as m
+COL = "V8"
+objs = list(m.bpy.data.collections[COL].objects)
+m.aplicar_material([o for o in objs if o.name.endswith("_Pistao")], m.material("Aluminio", pronto="aluminio"))
+m.aplicar_material([o for o in objs if o.name.endswith(("_Biela", "_Pino"))], m.material("Aco_Escuro", pronto="aco_escuro"))
+m.aplicar_material([o for o in objs if "_Anel_" in o.name], m.material("Ferro_Cinza", pronto="ferro_cinza"))
+m.enquadrar_camera(COL)
+print("pistões:", sum(o.name.endswith("_Pistao") for o in objs), "| bielas:", sum(o.name.endswith("_Biela") for o in objs),
+      "| anéis:", sum("_Anel_" in o.name for o in objs))
+print("salvo:", m.salvar())
+```
+
+Resultado esperado (etapas 2–5):
+```
+A1: pino=(-121.75, 11.0, 271.75) biela=-57.1° erro_no_moente=0.0 mm  → OK
+B1: pino=(121.75, 35.0, 271.75)  biela=57.1°  erro_no_moente=0.0 mm  → OK
+A2: pino=(-78.75, 111.0, 228.75) biela=-32.9° erro_no_moente=0.0 mm  → OK
+...
+pistões: 8 | bielas: 8 | anéis: 24
+```
+Os cilindros 1 e 4 ficam no ponto morto superior (pino a ~172 mm do eixo) e os 2 e 3 no inferior.
+
+Variações (só mudar as constantes — **não testadas**: confira que todo `erro_no_moente` dá ~0):
+- **V8 "cruzado"** (cross-plane, de carro americano): `ANGULOS = [0, 90, 270, 180]`.
+- **V6 a 60°**: `ANGULOS` com 3 moentes (ex.: [0, 120, 240]), fileiras a -30 e +30.
+- **4 em linha**: só fileira A com ângulo 0, `ESP` = 22 e um pistão por moente (sem o deslocamento dy).
+- **W** (como o W12/W24): é um V com mais fileiras — cada fileira é um ângulo; com mais de 2 por moente,
+  aumente `comp_moente` no virabrequim para caber as bielas lado a lado e ajuste o `dy` de cada uma.

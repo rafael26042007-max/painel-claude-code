@@ -27,7 +27,7 @@ import bmesh
 import bpy
 from mathutils import Matrix, Vector
 
-VERSAO = "1.0"
+VERSAO = "1.1"
 
 
 def mm(valor):
@@ -333,6 +333,7 @@ def juntar(nome, objetos, col=None, apagar_originais=True):
     """Junta várias peças num objeto só (como Ctrl+J), mantendo os materiais de cada uma.
     A origem do resultado fica no ponto (0,0,0) do mundo; use origem_em() se quiser mudar."""
     objs = [obj(o) if isinstance(o, str) else o for o in objetos]
+    bpy.context.view_layer.update()          # garante posições/rotações atualizadas
     if col is None:
         col = objs[0].users_collection[0]
     dg = bpy.context.evaluated_depsgraph_get()
@@ -605,7 +606,187 @@ def motor_render(nome="EEVEE"):
 
 
 # ============================================================
-# 9. AJUDA
+# 9. CONJUNTOS DE MOTOR (pistão, biela, virabrequim, cilindro montado)
+# ============================================================
+# Convenção: o VIRABREQUIM corre no eixo Y. Pinos e moentes também ficam no eixo Y.
+# Cada cilindro é inclinado em volta do eixo Y por 'angulo_cilindro' (0 = em pé;
+# -45/+45 = as duas fileiras de um V de 90°). Ângulos do virabrequim também em volta de Y.
+
+def _direcao(angulo_graus):
+    """Vetor (x, 0, z) que sai do eixo do virabrequim no ângulo dado (0° = para cima, +90° = para +X)."""
+    a = math.radians(angulo_graus)
+    return Vector((math.sin(a), 0.0, math.cos(a)))
+
+
+def pistao_completo(prefixo, col, diametro=86, altura=60, d_pino=22, comp_pino=70, segmentos=64):
+    """
+    Pistão + 3 anéis + pino, montados com o CENTRO DO PINO na origem e o pistão apontando para +Z.
+    O pino fica no eixo Y (paralelo ao virabrequim). Devolve a lista de objetos (posicione com montar_cilindro).
+    """
+    r_topo = altura / 2
+    pist = cilindro(f"{prefixo}_Pistao", diametro, altura, col=col, segmentos=segmentos)
+    boolean(pist, cilindro("_rebaixo", diametro * 0.8, 2.1, centro=(0, 0, r_topo - 1 + 0.05), col=col, segmentos=segmentos))
+    zs = [r_topo - 4 - 0.75 - k * 4.5 for k in range(3)]
+    for k, z in enumerate(zs):
+        boolean(pist, tubo(f"_can{k}", diametro + 1, diametro - 4, 1.5, centro=(0, 0, z), col=col, segmentos=segmentos))
+    furo(pist, d_pino, diametro + 14, centro=(0, 0, 0), eixo="Y")
+    aneis = [tubo(f"{prefixo}_Anel_{k + 1}", diametro, diametro - 3.6, 1.4, centro=(0, 0, z), col=col, segmentos=segmentos)
+             for k, z in enumerate(zs)]
+    pino = cilindro(f"{prefixo}_Pino", d_pino - 0.1, comp_pino, eixo="Y", col=col, segmentos=32)
+    bevel(pist, 0.5)
+    for o in [pist, pino, *aneis]:
+        suavizar(o)
+    return [pist, *aneis, pino]
+
+
+def biela_completa(nome, col, entre_centros=145, espessura=22, d_pino=22, olhal_pequeno=34,
+                   olhal_grande=85, furo_grande=55):
+    """
+    Biela com o centro do OLHAL PEQUENO na origem, pendurada para -Z (olhal grande em z = -entre_centros).
+    Espessura no eixo Y. Perfil "I" no corpo. Devolve o objeto.
+    """
+    L = entre_centros
+    tubo("_olhal_p", olhal_pequeno, d_pino, espessura, eixo="Y", col=col, segmentos=48)
+    tubo("_olhal_g", olhal_grande, furo_grande, espessura, centro=(0, 0, -L), eixo="Y", col=col)
+    # corpo: entra na parede dos dois olhais (y fica no meio da espessura)
+    z_cima = -(d_pino / 2 + (olhal_pequeno - d_pino) / 4)
+    z_baixo = -L + (furo_grande / 2 + (olhal_grande - furo_grande) / 4)
+    lc, lb = olhal_pequeno * 0.24, olhal_grande * 0.19
+    corpo = [(-lc, z_cima), (lc, z_cima), (lb, z_baixo), (-lb, z_baixo)]
+    b = perfil_extrudado(nome, corpo, espessura - 0.2, plano="XZ", col=col)   # 0,2 mm mais fino: evita faces coplanares
+    miolo = [(-lc * 0.5, z_cima - 10), (lc * 0.5, z_cima - 10), (lb * 0.6, z_baixo + 9), (-lb * 0.6, z_baixo + 9)]
+    prof = espessura * 0.27
+    for lado in (+1, -1):
+        boolean(b, perfil_extrudado("_bolso", miolo, prof + 0.1,
+                                    centro=(0, lado * ((espessura - 0.2) / 2 - prof / 2 + 0.05), 0), plano="XZ", col=col))
+    boolean(b, "_olhal_p", "UNION")
+    boolean(b, "_olhal_g", "UNION")
+    bevel(b, 0.8)
+    suavizar(b)
+    return b
+
+
+def _envoltoria_circulos(circulos, pontos_por_circulo=40):
+    """Contorno convexo (em ordem) que envolve vários círculos [((x, z), raio), ...] — mm."""
+    pts = []
+    for (x0, z0), r in circulos:
+        for i in range(pontos_por_circulo):
+            a = 2 * math.pi * i / pontos_por_circulo
+            pts.append((x0 + r * math.cos(a), z0 + r * math.sin(a)))
+    pts = sorted(set((round(x, 4), round(z, 4)) for x, z in pts))
+    def cruz(o, a, b):
+        return (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0])
+    baixo, cima = [], []
+    for p_ in pts:
+        while len(baixo) >= 2 and cruz(baixo[-2], baixo[-1], p_) <= 0:
+            baixo.pop()
+        baixo.append(p_)
+    for p_ in reversed(pts):
+        while len(cima) >= 2 and cruz(cima[-2], cima[-1], p_) <= 0:
+            cima.pop()
+        cima.append(p_)
+    return baixo[:-1] + cima[:-1]
+
+
+def virabrequim(nome, col, angulos_moentes, curso=86, passo=100, d_mancal=60, d_moente=54.8,
+                comp_moente=46, esp_braco=14, centro=(0, 0, 0)):
+    """
+    Virabrequim no eixo Y. Um moente por item de 'angulos_moentes' (graus em volta de Y),
+    raio = curso/2. Moente k centrado em y = k*passo + comp_moente/2 (relativo a 'centro').
+    Braços (webs) dos dois lados de cada moente e munhões (mancais) entre eles.
+    Devolve o objeto e uma lista com o centro (mm) de cada moente.
+    """
+    r = curso / 2
+    cx, cy, cz = centro
+    pecas, centros = [], []
+    n = len(angulos_moentes)
+    for k, ang in enumerate(angulos_moentes):
+        yk = cy + k * passo + comp_moente / 2
+        d = _direcao(ang)
+        pm = (cx + d.x * r, yk, cz + d.z * r)
+        centros.append(pm)
+        pecas.append(cilindro(f"_moente{k}", d_moente, comp_moente + 0.6, centro=pm, eixo="Y", col=col, segmentos=48))
+        # braço (web): contorno arredondado que abraça o eixo e o moente (envoltória de 2 círculos)
+        contorno = _envoltoria_circulos([((cx, cz), d_mancal / 2 + 8), ((pm[0], pm[2]), d_moente / 2 + 7)])
+        for lado in (-1, +1):
+            yb = yk + lado * (comp_moente / 2 + esp_braco / 2)
+            pecas.append(perfil_extrudado(f"_braco{k}{lado}", contorno, esp_braco,
+                                          centro=(0, yb, 0), plano="XZ", col=col))
+    # munhões (eixo principal): SÓ fora dos braços de cada moente — entre os braços giram as bielas
+    limites = []
+    for k in range(n):
+        yk = cy + k * passo + comp_moente / 2
+        limites.append((yk - comp_moente / 2 - esp_braco, yk + comp_moente / 2 + esp_braco))
+    trechos = [(limites[0][0] - 25, limites[0][0])]
+    for k in range(n - 1):
+        trechos.append((limites[k][1], limites[k + 1][0]))
+    trechos.append((limites[-1][1], limites[-1][1] + 25))
+    for i, (ya, yb) in enumerate(trechos):
+        if yb - ya > 0.5:
+            pecas.append(cilindro(f"_munhao{i}", d_mancal, (yb - ya) + 0.6, centro=(cx, (ya + yb) / 2, cz),
+                                  eixo="Y", col=col, segmentos=48))
+    v = juntar(nome, pecas, col=col)
+    bevel(v, 0.8)
+    suavizar(v)
+    return v, centros
+
+
+def centros_moentes(angulos_moentes, curso=86, passo=100, comp_moente=46, centro=(0, 0, 0)):
+    """Recalcula o centro (mm) de cada moente — use nas etapas seguintes ao virabrequim
+    (cada chamada do MCP começa com o Python vazio, então a lista não fica guardada)."""
+    r = curso / 2
+    cx, cy, cz = centro
+    out = []
+    for k, ang in enumerate(angulos_moentes):
+        d = _direcao(ang)
+        out.append((round(cx + d.x * r, 4), cy + k * passo + comp_moente / 2, round(cz + d.z * r, 4)))
+    return out
+
+
+def esconder_colecao(nome):
+    """Esconde (sem apagar) todos os objetos de uma coleção. Devolve quantos escondeu."""
+    if nome not in bpy.data.collections:
+        return 0
+    objs = list(bpy.data.collections[nome].all_objects)
+    for o in objs:
+        o.hide_set(True)
+        o.hide_render = True
+    return len(objs)
+
+
+def montar_cilindro(pecas_pistao, biela, centro_moente, angulo_cilindro, centro_virabrequim, entre_centros=145):
+    """
+    Coloca um pistão (lista de pistao_completo) e uma biela (biela_completa) na posição certa:
+      • o pino fica no eixo do cilindro, na distância certa do virabrequim (cinemática real);
+      • a biela gira para o olhal grande cair EXATAMENTE no centro do moente.
+    centro_moente e centro_virabrequim em mm (o y do moente define o y do cilindro).
+    Devolve (centro_do_pino_mm, angulo_da_biela_graus, erro_mm) — erro deve ser ~0.
+    """
+    C = Vector(centro_virabrequim)
+    M = Vector(centro_moente)
+    C.y = M.y
+    ax = _direcao(angulo_cilindro)
+    rel = M - C
+    a = rel.dot(ax)                                   # quanto do moente cai na direção do cilindro
+    lat = (rel - ax * a).length                       # e quanto fica de lado
+    s = a + math.sqrt(max(entre_centros ** 2 - lat ** 2, 0.0))
+    pino = C + ax * s
+    v = M - pino
+    ang_biela = math.degrees(math.atan2(-v.x, -v.z))
+    for o in pecas_pistao:
+        o.rotation_euler = (0, math.radians(angulo_cilindro), 0)
+        o.location = _vec_mm(pino)
+    biela.rotation_euler = (0, math.radians(ang_biela), 0)
+    biela.location = _vec_mm(pino)
+    # confere: onde ficou o centro do olhal grande?
+    bpy.context.view_layer.update()
+    olhal = biela.matrix_world @ Vector((0, 0, -mm(entre_centros)))
+    erro = round((olhal * 1000 - M).length, 3)
+    return tuple(round(c, 2) for c in pino), round(ang_biela, 2), erro
+
+
+# ============================================================
+# 10. AJUDA
 # ============================================================
 def ajuda():
     return f"""mcp3d {VERSAO} carregado. Medidas e posições em MILÍMETROS.
@@ -619,4 +800,7 @@ OPERAR  boolean(alvo, cortador, "DIFFERENCE"|"UNION"|"INTERSECT") · furo(alvo, 
 POSIÇÃO posicionar(o, x, y, z) · mover(objs, dx, dy, dz) · girar(o, x, y, z graus) · origem_em(o, ponto)
 ACABAR  material(nome, pronto="aluminio"|"aco_escuro"|...) · aplicar_material(objs, mat) · bevel(o, largura) · suavizar(o)
 CONFERIR medidas(o) · relatorio(colecao_ou_lista) · conferir(o, x=, y=, z=) · distancia(a, b)
-ARQUIVO arquivo_aberto() · ja_esta_aberto(caminho) · salvar() · enquadrar_camera(alvos) · motor_render("EEVEE")"""
+ARQUIVO arquivo_aberto() · ja_esta_aberto(caminho) · salvar() · enquadrar_camera(alvos) · motor_render("EEVEE")
+MOTOR   pistao_completo(prefixo, col) · biela_completa(nome, col) · virabrequim(nome, col, angulos_moentes)
+        centros_moentes(angulos, curso, passo, comp_moente, centro) · esconder_colecao(nome)
+        montar_cilindro(pecas_pistao, biela, centro_moente, angulo_cilindro, centro_virabrequim)  (ver receita 7)"""
