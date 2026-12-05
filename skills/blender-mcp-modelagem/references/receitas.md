@@ -15,7 +15,7 @@ Cada receita começa com `import mcp3d as m`. **Mande uma etapa por chamada** de
 5. Caixa oca com tampa
 6. Como pensar uma peça nova (método)
 7. Motor V8 a 90° com virabrequim (usa as funções de motor)
-8. Carcaça do V8 (bloco, cabeçotes, cárter) + corte de vitrine + prova de folgas
+8. Carcaça do V8 (bloco, cabeçotes, cárter) em duas metades + prova de folgas
 
 ---
 
@@ -310,20 +310,24 @@ Variações (só mudar as constantes — **não testadas**: confira que todo `er
 
 ---
 
-## 8. Carcaça do V8: bloco, cabeçotes, tampas de válvulas, cárter + corte de vitrine
+## 8. Carcaça do V8: bloco, cabeçotes, tampas de válvulas, cárter — em duas metades (trás + frente)
 
-Testada no Blender 5.3 em volta do V8 da receita 7, **com o motor animado**: em 24 quadros da volta,
-as 49 peças que se movem não encostam no bloco, cabeçotes, tampas nem cárter (`encostos` = 0), e as
-malhas saem sem arestas abertas. Cada bloco abaixo = uma chamada.
+Testada no Blender 5.3 em volta do V8 da receita 7, **com o motor animado**: em 24 quadros da volta, as 49
+peças que se movem não encostam em nenhuma das 12 metades da carcaça (`encostos` = 0), e as malhas saem
+sem arestas abertas. Cada bloco abaixo = uma chamada.
 
-Tudo fica organizado **dentro da coleção V8**, em subpastas:
-`V8/Bloco`, `V8/Cabecotes`, `V8/Tampas_Valvulas`, `V8/Carter` e `V8/Corte` (a caixa escondida do corte).
+A carcaça é dividida em **duas metades de verdade** no plano y = 173 mm: a de trás mantém o nome (`Bloco`,
+`Cabecote_A`…) e a da frente vira `Bloco_Frente`, `Cabecote_A_Frente`… na subpasta `V8/Carcaca_Frente`.
+Esconder/mostrar `Carcaca_Frente` = abrir/fechar o motor (ótimo para ver ele girando por dentro).
 
-Medidas amarradas ao V8 da receita 7 (mesmo centro, ângulos e posição dos cilindros):
+Organização final dentro da coleção V8:
+`Virabrequim, Pistoes, Aneis, Pinos, Bielas` (se o motor já foi organizado) + `Bloco, Cabecotes, Tampas_Valvulas, Carter, Carcaca_Frente`.
+
+Medidas amarradas ao V8 da receita 7:
 - `deck = 222` mm do eixo do virabrequim (pistão no ponto morto superior chega a 218: sobra 4 mm).
 - Camisas Ø87 (pistão Ø86); cavidade do virabrequim com raio 95 (biela + braços chegam a ~86).
 - Furo dos mancais Ø61 (munhões Ø60) atravessando as paredes da frente e de trás.
-- Os y dos cilindros: fileira A = 11, 111, 211, 311 · fileira B = 35, 135, 235, 335.
+- y dos cilindros: fileira A = 11, 111, 211, 311 · fileira B = 35, 135, 235, 335.
 
 **Etapa 1 — bloco:**
 ```python
@@ -344,7 +348,7 @@ m.carter(m.colecao("Carter", dentro_de="V8"), YS_A, YS_B, centro=(0, 0, 150))
 m.relatorio(["Cabecote_A", "Cabecote_B", "Tampa_Valvulas_A", "Tampa_Valvulas_B", "Carter"])
 ```
 
-**Etapa 3 — materiais e corte de vitrine:**
+**Etapa 3 — materiais e divisão em trás + frente:**
 ```python
 import mcp3d as m
 CARCACA = ["Bloco", "Cabecote_A", "Cabecote_B", "Tampa_Valvulas_A", "Tampa_Valvulas_B", "Carter"]
@@ -352,31 +356,28 @@ m.aplicar_material("Bloco", m.material("Ferro_Fundido", cor=(0.32, 0.33, 0.34), 
 m.aplicar_material(["Cabecote_A", "Cabecote_B"], m.material("Aluminio", pronto="aluminio"))
 m.aplicar_material(["Tampa_Valvulas_A", "Tampa_Valvulas_B"], m.material("Tinta_Vermelha", cor=(0.55, 0.03, 0.02), metalico=0.2, rugosidade=0.3))
 m.aplicar_material("Carter", m.material("Aco_Escuro", pronto="aco_escuro"))
-m.corte_ao_vivo(CARCACA, ate_y=173, col=m.colecao("Corte", dentro_de="V8"))
-print("corte ligado em", m.corte(True), "peças")
+# divide a carcaça em trás + frente (peças de verdade); a frente vai para V8/Carcaca_Frente
+print("frente:", m.dividir_frente_tras(CARCACA, ate_y=173, col_frente="Carcaca_Frente", dentro_de="V8"))
 ```
 
 **Etapa 4 — prova de que nada bate (com o motor animado), organização e salvar:**
 ```python
 import mcp3d as m
-CARCACA = ["Bloco", "Cabecote_A", "Cabecote_B", "Tampa_Valvulas_A", "Tampa_Valvulas_B", "Carter"]
-MOVEIS = [o for o in m.bpy.data.collections["V8"].all_objects
-          if o.type == "MESH" and o.name not in CARCACA and o.name != "Corte_Caixa"]
-# nada que se move pode encostar na carcaça, em nenhum quadro da volta
-m.encostos(MOVEIS, CARCACA, quadros=list(range(1, 49, 2)))
+FIXOS = [n for base in ("Bloco", "Cabecote_A", "Cabecote_B", "Tampa_Valvulas_A", "Tampa_Valvulas_B", "Carter")
+         for n in (base, base + "_Frente")]
+MOVEIS = [o for o in m.bpy.data.collections["V8"].all_objects if o.type == "MESH" and o.name not in FIXOS]
+# nada que se move pode encostar na carcaça (trás + frente), em nenhum quadro da volta
+m.encostos(MOVEIS, FIXOS, quadros=list(range(1, 49, 2)))
 for c in m.bpy.data.collections["V8"].children:
     print(f"V8/{c.name}: {len(c.objects)}")
 print("salvo:", m.salvar())
 ```
 
-Esperado na etapa 4: `[encostos] 49 móveis × 6 fixos em 24 quadro(s): 0 encosto(s) → OK` e as subpastas
-`V8/Virabrequim, Pistoes, Aneis, Pinos, Bielas, Bloco, Cabecotes, Tampas_Valvulas, Carter, Corte`
-(as 5 primeiras existem se o motor já foi organizado; se não, as peças móveis ficam soltas no V8 — tudo bem).
-Se o motor ainda não estiver animado, rode sem `quadros=` para checar só a posição atual.
+Esperado na etapa 4: `[encostos] 49 móveis × 12 fixos em 24 quadro(s): 0 encosto(s) → OK`.
+Se o motor ainda não estiver animado, rode sem `quadros=` (checa só a posição atual).
 
-Importante: no `encostos`, separe **móveis** de **fixos**. Não use a coleção V8 inteira dos dois lados:
-bloco e cabeçote encostam de propósito no deck e apareceriam como "encosto".
+Importante no `encostos`: separe **móveis** de **fixos**. Não use a coleção V8 inteira dos dois lados —
+bloco e cabeçote encostam de propósito no deck, e as duas metades encostam uma na outra.
 
-O **corte de vitrine** é um modificador "Corte" em cada peça da carcaça: tira a metade da frente (y < 173)
-sem apagar nada. Desligar/ligar: `m.corte(False)` / `m.corte(True)` — ou o ícone de tela do modificador
-"Corte" no painel de modificadores. `encostos()` desliga o corte sozinho enquanto confere e liga de novo no fim.
+Vista explodida (opcional): afaste a frente sem mexer na de trás —
+`m.mover([o for o in m.bpy.data.collections["Carcaca_Frente"].objects], dy=-180)` (e `dy=180` para voltar).

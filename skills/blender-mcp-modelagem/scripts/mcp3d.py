@@ -928,6 +928,62 @@ def corte_ao_vivo(alvos, ate_y, col=None, nome_caixa="Corte_Caixa"):
     return cx_
 
 
+def _aplicar_so(o, mod):
+    """Aplica SÓ este modificador (os outros ficam desligados na hora e continuam editáveis depois)."""
+    outros = [(m_, m_.show_viewport) for m_ in o.modifiers if m_ != mod]
+    for m_, _ in outros:
+        m_.show_viewport = False
+    mod.show_viewport = True
+    _aplicar_modificador(o, mod)
+    for m_, estava in outros:
+        m_.show_viewport = estava
+
+
+def dividir_frente_tras(alvos, ate_y, col_frente="Carcaca_Frente", dentro_de="V8"):
+    """
+    Divide cada peça em DUAS peças de verdade no plano y = ate_y (mm):
+      • a de trás mantém o nome (ex.: "Bloco");
+      • a da frente vira "<nome>_Frente" na subpasta col_frente (dentro de 'dentro_de').
+    Esconder/mostrar a subpasta da frente = abrir/fechar o motor. Bevel e materiais continuam.
+    Se a peça já tiver o corte antigo (modificador "Corte"), ele é convertido e a caixa é apagada.
+    """
+    objs = [obj(a) if isinstance(a, str) else a for a in alvos]
+    cf = colecao(col_frente, dentro_de)
+    caixas = set()
+    mins, maxs = zip(*[_caixa_mundo(o) for o in objs])
+    x0, x1 = min(v.x for v in mins) * 1000 - 20, max(v.x for v in maxs) * 1000 + 20
+    z0, z1 = min(v.z for v in mins) * 1000 - 20, max(v.z for v in maxs) * 1000 + 20
+    yini = min(v.y for v in mins) * 1000 - 20
+    feitas = []
+    for o in objs:
+        if bpy.data.objects.get(o.name + "_Frente"):
+            continue
+        antigo = o.modifiers.get("Corte")
+        if antigo is not None:
+            caixas.add(antigo.object)
+            o.modifiers.remove(antigo)
+        cx_ = caixa("_divisor", x1 - x0, ate_y - yini, z1 - z0,
+                    centro=((x0 + x1) / 2, (yini + ate_y) / 2, (z0 + z1) / 2), col=cf)
+        cx_.hide_set(True)
+        f = o.copy()
+        f.data = o.data.copy()
+        f.name = o.name + "_Frente"
+        f.animation_data_clear()
+        cf.objects.link(f)
+        for alvo, op in ((f, "INTERSECT"), (o, "DIFFERENCE")):
+            md = alvo.modifiers.new("_Divide", "BOOLEAN")
+            md.operation, md.solver, md.object = op, "EXACT", cx_
+            alvo.modifiers.move(len(alvo.modifiers) - 1, 0)   # corta ANTES do bevel
+            _aplicar_so(alvo, md)
+        apagar(cx_)
+        feitas.append(f.name)
+    for c in caixas:
+        if c is not None and c.name in bpy.data.objects and not any(
+                ob.type == "MESH" and ob.modifiers.get("Corte") for ob in bpy.data.objects):
+            apagar(c)
+    return feitas
+
+
 def corte(ligado=True):
     """Liga/desliga o corte de vitrine em todas as peças que têm o modificador "Corte"."""
     n = 0
@@ -1016,4 +1072,4 @@ MOTOR   pistao_completo(prefixo, col) · biela_completa(nome, col) · virabrequi
         centros_moentes(angulos, curso, passo, comp_moente, centro) · esconder_colecao(nome)
         montar_cilindro(pecas_pistao, biela, centro_moente, angulo_cilindro, centro_virabrequim)  (ver receita 7)
 CARCAÇA bloco_motor_v(col, ys_a, ys_b) · cabecotes_v(col, ys_a, ys_b) · carter(col, ys_a, ys_b)
-        corte_ao_vivo(alvos, ate_y) · corte(True/False) · encostos(moveis, fixos, quadros)  (ver receita 8)"""
+        dividir_frente_tras(alvos, ate_y) · encostos(moveis, fixos, quadros)  (ver receita 8)"""
