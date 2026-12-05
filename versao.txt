@@ -1,2 +1,3 @@
-1.1.1
-- Corrigido: girar a rodinha do mouse por cima das caixas (Conexão, modelo, modo) trocava a opção sem querer. Agora só troca se você clicar na caixa.
+1.1.2
+- Cada conexão lembra o seu próprio modelo: ao trocar para "Conta Anthropic" o modelo fica vazio (usa o mesmo do terminal) e ao voltar para o Ollama ele volta para o modelo local que você usava.
+- Na conta Anthropic, a lista de modelos mostra os apelidos opus, sonnet e haiku.

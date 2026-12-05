@@ -299,17 +299,36 @@ class PaginaChat(QWidget):
     def guardar(self):
         cfg = self.janela.cfg
         cfg["cwd"] = self.pasta.text().strip()
-        mudou_provedor = cfg.get("provedor") != self.provedor.currentData()
-        cfg["provedor"] = self.provedor.currentData()
-        if mudou_provedor:
+        antigo, novo = cfg.get("provedor"), self.provedor.currentData()
+        if antigo != novo:
+            # cada conexão lembra o seu próprio modelo
+            # (ex.: "gemma4:26b" no Ollama e vazio = padrão na conta Anthropic)
+            cfg[f"modelo_{antigo}"] = self.modelo.currentText().strip()
+            cfg["provedor"] = novo
             self.sessao = None  # sessão de um provedor não continua no outro
-            self.atualizar_modelos()
+            self.atualizar_modelos(cfg.get(f"modelo_{novo}", "gemma4:26b" if novo == "ollama" else ""))
         cfg["modelo"] = self.modelo.currentText().strip()
+        cfg[f"modelo_{novo}"] = cfg["modelo"]
         cfg["modo"] = self.modo.currentData()
         nucleo.salvar_config(cfg)
 
-    def atualizar_modelos(self):
+    def atualizar_modelos(self, escolher=None):
+        """Preenche a lista de modelos da conexão atual. 'escolher' = modelo a deixar selecionado."""
+        if escolher is not None:
+            self.modelo.blockSignals(True)
+            self.modelo.clear()
+            self.modelo.setEditText(escolher)
+            self.modelo.blockSignals(False)
         if self.janela.cfg["provedor"] != "ollama":
+            # apelidos que o Claude Code aceita; vazio = o mesmo modelo do terminal
+            self.modelo.blockSignals(True)
+            atual = self.modelo.currentText()
+            if ":" in atual:  # nome do Ollama (ex.: gemma4:26b) não existe na Anthropic
+                atual = ""
+            self.modelo.clear()
+            self.modelo.addItems(["", "opus", "sonnet", "haiku"])
+            self.modelo.setEditText(atual)
+            self.modelo.blockSignals(False)
             return
 
         def preencher(lista):
