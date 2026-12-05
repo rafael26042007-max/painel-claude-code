@@ -1,4 +1,4 @@
-1.2.0
-- Nova opção "Força" (embaixo da Conexão). Na Automática, o app escolhe sozinho: mensagens simples como "opa" vão em força baixa, pedidos de código ou de arquivos vão em alta, o resto em média.
-- Você também pode travar a força em Baixa, Média, Alta, Muito alta ou Máxima.
-- A barra de status mostra a força usada em cada mensagem.
+1.3.0
+- Do lado de cada "Claude" aparece quanto tempo a resposta levou e quantos tokens gastou (lidos e escritos), além da força usada.
+- Cronômetro na barra de baixo enquanto ele está pensando.
+- Lista de modelos: no Ollama mostra os modelos instalados com tamanho; na conta Anthropic mostra Padrão, Opus, Sonnet e Haiku.

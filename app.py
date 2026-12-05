@@ -17,6 +17,7 @@ Precisa: pip install PySide6
 # ============================================================
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 from PySide6.QtCore import QEvent, QObject, Qt, QThread, QTimer, Signal, QUrl
@@ -235,6 +236,8 @@ class PaginaChat(QWidget):
         self.modelo.setEditText(cfg["modelo"])
         self.modelo.lineEdit().setPlaceholderText("modelo (vazio = padrão)")
         self.modelo.currentTextChanged.connect(lambda _: self.guardar())
+        self.modelo.activated.connect(self.ao_escolher_modelo)
+        self.modelo.setMinimumWidth(260)
         topo.addWidget(self.modelo, 1, 2)
 
         self.modo = QComboBox()
@@ -300,6 +303,11 @@ class PaginaChat(QWidget):
         self.relogio.timeout.connect(self.redesenhar)
         self.relogio.start(80)
 
+        # cronômetro: mostra há quantos segundos o Claude está pensando
+        self.cronometro = QTimer(self)
+        self.cronometro.timeout.connect(self.tique)
+        self.t0 = None
+
         self.atualizar_modelos()
         self.adicionar("info", "Dica: digite `/nome-da-skill` no começo da mensagem para chamar uma skill direto.")
 
@@ -317,11 +325,11 @@ class PaginaChat(QWidget):
         if antigo != novo:
             # cada conexão lembra o seu próprio modelo
             # (ex.: "gemma4:26b" no Ollama e vazio = padrão na conta Anthropic)
-            cfg[f"modelo_{antigo}"] = self.modelo.currentText().strip()
+            cfg[f"modelo_{antigo}"] = self.modelo_atual()
             cfg["provedor"] = novo
             self.sessao = None  # sessão de um provedor não continua no outro
             self.atualizar_modelos(cfg.get(f"modelo_{novo}", "gemma4:26b" if novo == "ollama" else ""))
-        cfg["modelo"] = self.modelo.currentText().strip()
+        cfg["modelo"] = self.modelo_atual()
         cfg[f"modelo_{novo}"] = cfg["modelo"]
         cfg["modo"] = self.modo.currentData()
         if hasattr(self, "esforco"):
@@ -329,32 +337,46 @@ class PaginaChat(QWidget):
         nucleo.salvar_config(cfg)
 
     def atualizar_modelos(self, escolher=None):
-        """Preenche a lista de modelos da conexão atual. 'escolher' = modelo a deixar selecionado."""
-        if escolher is not None:
-            self.modelo.blockSignals(True)
-            self.modelo.clear()
-            self.modelo.setEditText(escolher)
-            self.modelo.blockSignals(False)
+        """
+        Preenche a lista de modelos da conexão atual.
+        Cada item mostra "nome  —  descrição", mas o que vai para o Claude Code é só o nome
+        (guardado no item). 'escolher' = modelo a deixar selecionado.
+        """
+        atual = self.modelo_atual() if escolher is None else escolher
         if self.janela.cfg["provedor"] != "ollama":
-            # apelidos que o Claude Code aceita; vazio = o mesmo modelo do terminal
-            self.modelo.blockSignals(True)
-            atual = self.modelo.currentText()
             if ":" in atual:  # nome do Ollama (ex.: gemma4:26b) não existe na Anthropic
                 atual = ""
-            self.modelo.clear()
-            self.modelo.addItems(["", "opus", "sonnet", "haiku"])
-            self.modelo.setEditText(atual)
-            self.modelo.blockSignals(False)
+            self.preencher_modelos(nucleo.MODELOS_ANTHROPIC, atual)
             return
+        self.preencher_modelos([], atual)
+        rodar(self, nucleo.modelos_ollama, self.janela.cfg["ollama_url"],
+              ok=lambda lista: self.preencher_modelos(lista, self.modelo_atual()), erro=lambda _: None)
 
-        def preencher(lista):
-            atual = self.modelo.currentText()
-            self.modelo.blockSignals(True)
-            self.modelo.clear()
-            self.modelo.addItems(lista)
-            self.modelo.setEditText(atual)
-            self.modelo.blockSignals(False)
-        rodar(self, nucleo.modelos_ollama, self.janela.cfg["ollama_url"], ok=preencher, erro=lambda _: None)
+    def preencher_modelos(self, lista, atual):
+        self.modelo.blockSignals(True)
+        self.modelo.clear()
+        for nome, desc in lista:
+            rotulo = f"{nome or '(padrão)'}   —   {desc}" if desc else nome
+            self.modelo.addItem(rotulo, nome)
+        if self.janela.cfg["provedor"] == "ollama" and not lista:
+            self.modelo.addItem("(Ollama fechado ou sem modelos — rode `ollama pull <modelo>`)", None)
+        self.modelo.setCurrentIndex(-1)
+        self.modelo.setEditText(atual)
+        self.modelo.blockSignals(False)
+
+    def ao_escolher_modelo(self, indice):
+        """Ao clicar num item, a caixa mostra só o nome do modelo (sem a descrição)."""
+        nome = self.modelo.itemData(indice)
+        if nome is None:
+            return
+        QTimer.singleShot(0, lambda: (self.modelo.setEditText(nome), self.guardar()))
+
+    def modelo_atual(self):
+        texto = self.modelo.currentText().strip()
+        i = self.modelo.findText(texto)
+        if i >= 0 and self.modelo.itemData(i) is not None:
+            return self.modelo.itemData(i)
+        return "" if texto.startswith("(") else texto
 
     def nova_conversa(self):
         if self.trabalho and self.trabalho.isRunning():
@@ -367,7 +389,7 @@ class PaginaChat(QWidget):
 
     # ---------- desenhar a conversa ----------
     def adicionar(self, tipo, texto):
-        self.blocos.append([tipo, texto])
+        self.blocos.append([tipo, texto, ""])  # [tipo, texto, info de tempo/tokens]
         self.sujo = True
         return len(self.blocos) - 1
 
@@ -378,11 +400,12 @@ class PaginaChat(QWidget):
         barra = self.conversa.verticalScrollBar()
         no_fim = barra.value() >= barra.maximum() - 30
         partes = []
-        for tipo, texto in self.blocos:
+        for tipo, texto, info in self.blocos:
             if tipo == "voce":
                 partes.append(f"#### 🧑 Você\n\n{texto}")
             elif tipo == "claude":
-                partes.append(f"#### ✳ Claude\n\n{texto or '…'}")
+                extra = f"  ·  {info}" if info else ""
+                partes.append(f"#### ✳ Claude{extra}\n\n{texto or '…'}")
             elif tipo == "ferramenta":
                 partes.append(f"> 🔧 {texto}")
             elif tipo == "resultado":
@@ -413,6 +436,9 @@ class PaginaChat(QWidget):
         cfg_envio["esforco_efetivo"] = efetivo
         self.forca_txt = NOMES_FORCA[efetivo] + (" (auto)" if escolhido == "auto" else "")
         self.status.setText(f"Claude Code pensando…  •  força: {self.forca_txt}")
+        self.inicio_turno = len(self.blocos)   # respostas deste turno começam aqui
+        self.t0 = time.monotonic()
+        self.cronometro.start(1000)
 
         self.trabalho = TrabalhoChat(texto, cfg_envio, self.sessao)
         self.trabalho.evento.connect(self.ao_evento)
@@ -425,7 +451,15 @@ class PaginaChat(QWidget):
             self.status.setText("Parando…")
             self.trabalho.parar()
 
+    def tique(self):
+        if self.t0 is None:
+            return
+        seg = time.monotonic() - self.t0
+        self.status.setText(f"Claude Code pensando… {seg:.0f}s  •  força: {self.forca_txt}")
+
     def fim(self):
+        self.cronometro.stop()
+        self.t0 = None
         self.botao_enviar.setEnabled(True)
         self.botao_parar.setEnabled(False)
 
@@ -436,8 +470,7 @@ class PaginaChat(QWidget):
 
         if tipo == "system" and ev.get("subtype") == "init":
             self.sessao = ev.get("session_id") or self.sessao
-            forca = f"  •  força: {self.forca_txt}" if getattr(self, "forca_txt", "") else ""
-            self.status.setText(f"Modelo: {ev.get('model', '?')}{forca}  •  sessão {str(self.sessao)[:8]}")
+            self.modelo_resposta = ev.get("model", "")
 
         elif tipo == "system" and ev.get("subtype") == "permission_denied":
             self.adicionar("erro", f"Permissão negada: {ev.get('tool_name', 'ferramenta')} "
@@ -482,12 +515,17 @@ class PaginaChat(QWidget):
         elif tipo == "result":
             self.sessao = ev.get("session_id") or self.sessao
             seg = (ev.get("duration_ms") or 0) / 1000
+            if not seg and self.t0 is not None:
+                seg = time.monotonic() - self.t0
+            self.cronometro.stop()
+            self.t0 = None
+            self.marcar_info_turno(seg, ev.get("usage") or {})
             custo = ev.get("total_cost_usd")
             extra = f" • US$ {custo:.4f}" if custo and self.janela.cfg["provedor"] == "anthropic" else ""
             if ev.get("is_error"):
                 msg = str(ev.get("result") or ev.get("subtype"))
                 # não repete o erro se ele já apareceu como texto do Claude
-                if not any(t == "claude" and msg.strip() in b for t, b in self.blocos[-3:]):
+                if not any(t == "claude" and msg.strip() in b for t, b, _ in self.blocos[-3:]):
                     self.adicionar("erro", msg)
                 self.dica_de_erro(msg)
             forca = f"  •  força: {self.forca_txt}" if getattr(self, "forca_txt", "") else ""
@@ -501,9 +539,28 @@ class PaginaChat(QWidget):
                 msg = ev.get("stderr") or f"O Claude Code saiu com código {ev.get('codigo')}."
                 if self.janela.cfg["provedor"] == "ollama" and "ECONNREFUSED" in msg:
                     msg += "\n\nO Ollama está aberto?"
-                if not any(msg.strip()[:80] in b for _, b in self.blocos[-4:]):
+                if not any(msg.strip()[:80] in b for _, b, _ in self.blocos[-4:]):
                     self.adicionar("erro", msg)
                 self.dica_de_erro(msg)
+
+    def marcar_info_turno(self, seg, uso):
+        """Coloca '⏱ 3,8 s · 🔢 12,3 mil tokens (↑ entrada · ↓ saída)' do lado do 1º “Claude” do turno."""
+        entrada = sum(int(uso.get(k) or 0) for k in
+                      ("input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens"))
+        saida = int(uso.get("output_tokens") or 0)
+        partes = [f"⏱ {formatar_tempo(seg)}"]
+        if entrada or saida:
+            partes.append(f"🔢 {formatar_tokens(entrada + saida)} tokens "
+                          f"(↑ {formatar_tokens(entrada)} lidos · ↓ {formatar_tokens(saida)} escritos)")
+        if getattr(self, "forca_txt", ""):
+            partes.append(f"força {self.forca_txt}")
+        info = "  ·  ".join(partes)
+        inicio = getattr(self, "inicio_turno", 0)
+        alvo = next((i for i in range(inicio, len(self.blocos)) if self.blocos[i][0] == "claude"), None)
+        if alvo is None:
+            alvo = self.adicionar("claude", "")
+        self.blocos[alvo][2] = info
+        self.sujo = True
 
     def dica_de_erro(self, msg):
         """Explica em português os erros mais comuns de configuração."""
@@ -519,6 +576,21 @@ class PaginaChat(QWidget):
                                    "`ollama pull <modelo>`.")
         elif provedor == "ollama" and ("ECONNREFUSED" in msg or "connect" in msg.lower()):
             self.adicionar("info", "💡 Não consegui falar com o Ollama. Abra o app do Ollama e tente de novo.")
+
+
+def formatar_tokens(n):
+    """1234 -> '1,2 mil'   |   850 -> '850'"""
+    if n >= 1_000_000:
+        return f"{n / 1_000_000:.1f} mi".replace(".", ",")
+    if n >= 1000:
+        return f"{n / 1000:.1f} mil".replace(".", ",")
+    return str(n)
+
+
+def formatar_tempo(seg):
+    if seg >= 60:
+        return f"{int(seg // 60)} min {int(seg % 60)} s"
+    return f"{seg:.1f} s".replace(".", ",")
 
 
 NOMES_FORCA = {"low": "baixa", "medium": "média", "high": "alta", "xhigh": "muito alta", "max": "máxima"}

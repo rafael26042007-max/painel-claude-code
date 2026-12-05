@@ -74,13 +74,39 @@ def ambiente(cfg):
 
 
 def modelos_ollama(url):
-    """Lista os modelos instalados no Ollama (GET /api/tags)."""
+    """
+    Lista os modelos instalados no Ollama (GET /api/tags).
+    Devolve [(nome, descrição)], ex.: ("gemma4:26b", "17.0 GB · 26B").
+    """
     try:
         with urllib.request.urlopen(url.rstrip("/") + "/api/tags", timeout=4) as r:
             dados = json.loads(r.read().decode("utf-8"))
-        return [m["name"] for m in dados.get("models", [])]
     except Exception:  # noqa: BLE001
         return []
+    saida = []
+    for m in dados.get("models", []):
+        partes = []
+        if m.get("size"):
+            partes.append(f"{m['size'] / 1e9:.1f} GB")
+        params = (m.get("details") or {}).get("parameter_size")
+        if params:
+            partes.append(params)
+        if m["name"].endswith(":cloud") or "-cloud" in m["name"]:
+            partes.append("nuvem")
+        saida.append((m["name"], " · ".join(partes)))
+    return sorted(saida)
+
+
+# Modelos da conta Anthropic: (o que vai no --model, descrição)
+MODELOS_ANTHROPIC = [
+    ("", "Padrão (o mesmo do terminal)"),
+    ("opus", "Opus — o mais forte, para tarefas difíceis"),
+    ("sonnet", "Sonnet — equilibrado"),
+    ("haiku", "Haiku — o mais rápido e leve"),
+    ("claude-opus-5-5", "Claude Opus 5.5 (nome completo)"),
+    ("claude-sonnet-5-5", "Claude Sonnet 5.5 (nome completo)"),
+    ("claude-haiku-5-5", "Claude Haiku 5.5 (nome completo)"),
+]
 
 
 # ============================================================
