@@ -27,7 +27,7 @@ import bmesh
 import bpy
 from mathutils import Matrix, Vector
 
-VERSAO = "1.2.1"
+VERSAO = "1.3"
 
 
 def mm(valor):
@@ -917,6 +917,62 @@ def corte(ligado=True):
     return n
 
 
+def encostos(moveis, fixos, quadros=None):
+    """
+    Peças que ENCOSTAM/ATRAVESSAM outras (superfícies se cruzando), quadro a quadro.
+      moveis / fixos: nome de coleção (inclui subcoleções), lista de nomes ou objetos.
+      quadros: lista de quadros da animação (None = só o quadro atual).
+    Imprime e devolve a lista de encostos [(movel, fixo, [quadros])]. Vazia = nada bate.
+    Não acusa peça totalmente DENTRO de outra sem tocar a superfície (raro em montagem).
+    """
+    from mathutils.bvhtree import BVHTree
+
+    def _objs(x):
+        if isinstance(x, str) and x in bpy.data.collections:
+            return [o for o in bpy.data.collections[x].all_objects if o.type == "MESH" and not o.hide_get()]
+        lista = x if isinstance(x, (list, tuple)) else [x]
+        return [obj(a) if isinstance(a, str) else a for a in lista]
+
+    def _arvore(o, dg):
+        ev = o.evaluated_get(dg)
+        me = ev.to_mesh()
+        mw = o.matrix_world
+        arv = BVHTree.FromPolygons([mw @ v.co for v in me.vertices], [tuple(p_.vertices) for p_ in me.polygons])
+        ev.to_mesh_clear()
+        return arv
+
+    cena = bpy.context.scene
+    atual = cena.frame_current
+    lista_q = quadros if quadros else [atual]
+    mov, fix = _objs(moveis), _objs(fixos)
+    # o corte de vitrine esconde metade das peças: desliga durante a checagem (senão a metade cortada não conta)
+    cortes = [(o.modifiers["Corte"], o.modifiers["Corte"].show_viewport) for o in mov + fix
+              if o.type == "MESH" and o.modifiers.get("Corte")]
+    for md, _ in cortes:
+        md.show_viewport = False
+    achados = {}
+    arv_fix = None
+    for q in lista_q:
+        cena.frame_set(q)
+        dg = bpy.context.evaluated_depsgraph_get()
+        if arv_fix is None or quadros:
+            arv_fix = {f.name: _arvore(f, dg) for f in fix}
+        for o in mov:
+            t = _arvore(o, dg)
+            for nome, tf in arv_fix.items():
+                if nome != o.name and t.overlap(tf):
+                    achados.setdefault((o.name, nome), []).append(q)
+    cena.frame_set(atual)
+    for md, estava in cortes:
+        md.show_viewport = estava
+    saida = [(a, b, qs) for (a, b), qs in achados.items()]
+    print(f"[encostos] {len(mov)} móveis × {len(fix)} fixos em {len(lista_q)} quadro(s): {len(saida)} encosto(s)"
+          + (" → OK" if not saida else " → VERIFICAR"))
+    for a, b, qs in saida[:10]:
+        print(f"   {a} × {b} nos quadros {qs[:8]}")
+    return saida
+
+
 # ============================================================
 # 11. AJUDA
 # ============================================================
@@ -935,4 +991,6 @@ CONFERIR medidas(o) · relatorio(colecao_ou_lista) · conferir(o, x=, y=, z=) ·
 ARQUIVO arquivo_aberto() · ja_esta_aberto(caminho) · salvar() · enquadrar_camera(alvos) · motor_render("EEVEE")
 MOTOR   pistao_completo(prefixo, col) · biela_completa(nome, col) · virabrequim(nome, col, angulos_moentes)
         centros_moentes(angulos, curso, passo, comp_moente, centro) · esconder_colecao(nome)
-        montar_cilindro(pecas_pistao, biela, centro_moente, angulo_cilindro, centro_virabrequim)  (ver receita 7)"""
+        montar_cilindro(pecas_pistao, biela, centro_moente, angulo_cilindro, centro_virabrequim)  (ver receita 7)
+CARCAÇA bloco_motor_v(col, ys_a, ys_b) · cabecotes_v(col, ys_a, ys_b) · carter(col, ys_a, ys_b)
+        corte_ao_vivo(alvos, ate_y) · corte(True/False) · encostos(moveis, fixos, quadros)  (ver receita 8)"""

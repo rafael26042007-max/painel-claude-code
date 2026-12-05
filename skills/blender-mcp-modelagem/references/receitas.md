@@ -15,6 +15,7 @@ Cada receita começa com `import mcp3d as m`. **Mande uma etapa por chamada** de
 5. Caixa oca com tampa
 6. Como pensar uma peça nova (método)
 7. Motor V8 a 90° com virabrequim (usa as funções de motor)
+8. Carcaça do V8 (bloco, cabeçotes, cárter) + corte de vitrine + prova de folgas
 
 ---
 
@@ -306,3 +307,64 @@ Variações (só mudar as constantes — **não testadas**: confira que todo `er
 - **4 em linha**: só fileira A com ângulo 0, `ESP` = 22 e um pistão por moente (sem o deslocamento dy).
 - **W** (como o W12/W24): é um V com mais fileiras — cada fileira é um ângulo; com mais de 2 por moente,
   aumente `comp_moente` no virabrequim para caber as bielas lado a lado e ajuste o `dy` de cada uma.
+
+---
+
+## 8. Carcaça do V8: bloco, cabeçotes, tampas de válvulas, cárter + corte de vitrine
+
+Testada no Blender 5.3 em volta do V8 da receita 7, **com o motor animado**: em 24 quadros da volta,
+as 49 peças que se movem não encostam no bloco, cabeçotes, tampas nem cárter (`encostos` = 0), e as
+malhas saem sem arestas abertas. Cada bloco abaixo = uma chamada.
+
+Medidas amarradas ao V8 da receita 7 (mesmo centro, ângulos e posição dos cilindros):
+- `deck = 222` mm do eixo do virabrequim (pistão no ponto morto superior chega a 218: sobra 4 mm).
+- Camisas Ø87 (pistão Ø86); cavidade do virabrequim com raio 95 (biela + braços chegam a ~86).
+- Furo dos mancais Ø61 (munhões Ø60) atravessando as paredes da frente e de trás.
+- Os y dos cilindros: fileira A = 11, 111, 211, 311 · fileira B = 35, 135, 235, 335.
+
+**Etapa 1 — bloco:**
+```python
+import mcp3d as m
+COL = "V8_Carcaca"
+YS_A, YS_B = [11, 111, 211, 311], [35, 135, 235, 335]     # y (mm) dos cilindros das fileiras A e B (receita 7)
+m.colecao(COL)
+m.bloco_motor_v(COL, YS_A, YS_B, centro=(0, 0, 150), angulo_banco=45, diametro=86, deck=222)
+m.relatorio(["Bloco"])
+```
+
+**Etapa 2 — cabeçotes, tampas e cárter:**
+```python
+import mcp3d as m
+COL = "V8_Carcaca"
+YS_A, YS_B = [11, 111, 211, 311], [35, 135, 235, 335]
+m.cabecotes_v(COL, YS_A, YS_B, centro=(0, 0, 150), angulo_banco=45, deck=222)
+m.carter(COL, YS_A, YS_B, centro=(0, 0, 150))
+m.relatorio(COL)
+```
+
+**Etapa 3 — materiais e corte de vitrine:**
+```python
+import mcp3d as m
+m.aplicar_material("Bloco", m.material("Ferro_Fundido", cor=(0.32, 0.33, 0.34), metalico=0.6, rugosidade=0.6))
+m.aplicar_material(["Cabecote_A", "Cabecote_B"], m.material("Aluminio", pronto="aluminio"))
+m.aplicar_material(["Tampa_Valvulas_A", "Tampa_Valvulas_B"], m.material("Tinta_Vermelha", cor=(0.55, 0.03, 0.02), metalico=0.2, rugosidade=0.3))
+m.aplicar_material("Carter", m.material("Aco_Escuro", pronto="aco_escuro"))
+m.corte_ao_vivo(["Bloco", "Cabecote_A", "Cabecote_B", "Tampa_Valvulas_A", "Tampa_Valvulas_B", "Carter"], ate_y=173)
+print("corte ligado em", m.corte(True), "peças")
+```
+
+**Etapa 4 — prova de que nada bate (com o motor animado) e salvar:**
+```python
+import mcp3d as m
+# nada que se move pode encostar na carcaça, em nenhum quadro da volta
+m.encostos("V8", "V8_Carcaca", quadros=list(range(1, 49, 2)))
+print("salvo:", m.salvar())
+```
+
+Esperado na etapa 4: `[encostos] 49 móveis × 6 fixos em 24 quadro(s): 0 encosto(s) → OK`.
+(Se o motor ainda não estiver animado, rode sem `quadros=` para checar só a posição atual.)
+
+O **corte de vitrine** é um modificador "Corte" em cada peça da carcaça: tira a metade da frente (y < 173)
+sem apagar nada. Desligar/ligar: `m.corte(False)` / `m.corte(True)` — ou o ícone de tela do modificador
+"Corte" no painel de modificadores. A caixa que corta (`Corte_Caixa`) fica escondida.
+`encostos()` desliga o corte sozinho enquanto confere e liga de novo no fim.
