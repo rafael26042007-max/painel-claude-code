@@ -16,6 +16,7 @@ Precisa: pip install PySide6
 # 1. IMPORTS
 # ============================================================
 import os
+import re
 import subprocess
 import sys
 import time
@@ -351,7 +352,8 @@ class PaginaChat(QWidget):
 
         # --- conversa ---
         self.conversa = QTextBrowser()
-        self.conversa.setOpenExternalLinks(True)
+        self.conversa.setOpenLinks(False)                 # a gente decide como abrir cada link
+        self.conversa.anchorClicked.connect(QDesktopServices.openUrl)  # foto → visualizador do Windows
         lay.addWidget(self.conversa, 1)
 
         # --- entrada ---
@@ -543,6 +545,9 @@ class PaginaChat(QWidget):
                 partes.append(f"> 🔧 {texto}")
             elif tipo == "resultado":
                 partes.append(f"> ↳ {texto}")
+            elif tipo == "imagem":
+                original, mini = texto.split("|", 1)
+                partes.append(f"[![foto]({mini})]({original})  \n*🔍 clique na foto para ampliar*")
             elif tipo == "erro":
                 partes.append(f"**⚠ {texto}**")
             elif "\n" in texto:
@@ -645,6 +650,10 @@ class PaginaChat(QWidget):
                 for bloco in conteudo:
                     if bloco.get("type") == "tool_result":
                         self.adicionar("resultado", resumo_resultado(bloco))
+                        for caminho in imagens_do_resultado(bloco):
+                            mini = miniatura(caminho)
+                            if mini:
+                                self.adicionar("imagem", f"{url_arquivo(caminho)}|{url_arquivo(mini)}")
             self.atual = None
 
         elif tipo == "result":
@@ -741,11 +750,81 @@ def resumo_ferramenta(bloco):
     return f"**{nome}**"
 
 
+# ------------------------------------------------------------
+# Fotos que as ferramentas devolvem (ex.: mcp__blender__look)
+# ------------------------------------------------------------
+PASTA_FOTOS = Path.home() / ".painel-claude-code" / "fotos"
+_MARCA_IMAGEM = re.compile(r"\[Image: source: ([^\]]+)\]")
+
+
+def imagens_do_resultado(bloco):
+    """
+    Acha as fotos de um tool_result. Vêm de dois jeitos:
+      • embutida: {"type": "image", "source": {"type": "base64", "data": ...}} → salva em arquivo
+      • aviso:    "[Image: source: C:\\...\\mcp-blender-blob-....png]" → usa o arquivo direto
+    """
+    achadas = []
+    c = bloco.get("content")
+    itens = c if isinstance(c, list) else [{"type": "text", "text": str(c or "")}]
+    for item in itens:
+        if not isinstance(item, dict):
+            continue
+        if item.get("type") == "image":
+            fonte = item.get("source") or {}
+            if fonte.get("type") == "base64" and fonte.get("data"):
+                import base64
+                import hashlib
+                bruto = base64.b64decode(fonte["data"])
+                ext = ".jpg" if "jpeg" in (fonte.get("media_type") or "") else ".png"
+                PASTA_FOTOS.mkdir(parents=True, exist_ok=True)
+                arq = PASTA_FOTOS / (hashlib.sha1(bruto).hexdigest()[:16] + ext)
+                if not arq.exists():
+                    arq.write_bytes(bruto)
+                achadas.append(str(arq))
+        elif item.get("type") == "text":
+            for caminho in _MARCA_IMAGEM.findall(item.get("text") or ""):
+                caminho = caminho.strip()
+                if Path(caminho).is_file():
+                    achadas.append(caminho)
+    return achadas
+
+
+def miniatura(caminho, largura=360):
+    """Cria (uma vez) uma cópia pequena da foto para mostrar na conversa."""
+    import hashlib
+    from PySide6.QtGui import QImage
+    try:
+        PASTA_FOTOS.mkdir(parents=True, exist_ok=True)
+        nome = hashlib.sha1(str(caminho).encode("utf-8")).hexdigest()[:16]
+        mini = PASTA_FOTOS / f"mini_{nome}.png"
+        if not mini.exists():
+            img = QImage(str(caminho))
+            if img.isNull():
+                return None
+            if img.width() > largura:
+                img = img.scaledToWidth(largura, Qt.SmoothTransformation)
+            img.save(str(mini))
+        return str(mini)
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def url_arquivo(caminho):
+    """Caminho → file:///… com espaços e parênteses codificados (o Markdown não se perde)."""
+    return QUrl.fromLocalFile(str(caminho)).toString(QUrl.FullyEncoded)
+
+
 def resumo_resultado(bloco):
     c = bloco.get("content")
     if isinstance(c, list):
-        c = " ".join(x.get("text", "") for x in c if isinstance(x, dict))
-    texto = str(c or "").replace("\n", " ").strip()
+        partes = []
+        for x in c:
+            if isinstance(x, dict) and x.get("type") == "text":
+                partes.append(x.get("text", ""))
+            elif isinstance(x, dict) and x.get("type") == "image":
+                partes.append("📷 foto")
+        c = " ".join(partes)
+    texto = _MARCA_IMAGEM.sub("📷 foto", str(c or "")).replace("\n", " ").strip()
     texto = (texto[:220] + "…") if len(texto) > 220 else texto
     return ("❌ " if bloco.get("is_error") else "") + (texto or "(ok)")
 
