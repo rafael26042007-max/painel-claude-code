@@ -16,6 +16,7 @@ Cada receita começa com `import mcp3d as m`. **Mande uma etapa por chamada** de
 6. Como pensar uma peça nova (método)
 7. Motor V8 a 90° com virabrequim (usa as funções de motor)
 8. Carcaça do V8 (bloco, cabeçotes, cárter) em duas metades + prova de folgas
+9. Acabamento de render do V8: detalhes, coletores, polia, volante, materiais, chanfro e luz
 
 ---
 
@@ -381,3 +382,41 @@ bloco e cabeçote encostam de propósito no deck, e as duas metades encostam uma
 
 Vista explodida (opcional): afaste a frente sem mexer na de trás —
 `m.mover([o for o in m.bpy.data.collections["Carcaca_Frente"].objects], dy=-180)` (e `dy=180` para voltar).
+
+
+---
+
+## 9. Acabamento de render do V8: detalhes, peças que faltam, materiais, chanfro e luz
+
+Pré-requisito: V8 das receitas 7 + 8 (carcaça já em duas metades, motor animado).
+Tudo numa função só, que pode ser rodada de novo (apaga os detalhes antigos e refaz, sem duplicar).
+Leva uns 15–30 s.
+
+```python
+import mcp3d as m
+m.acabamento_render_v8()      # detalhes + materiais + chanfro + luz + encostos + salvar
+```
+
+O que ela faz, em ordem (cada parte também existe sozinha):
+
+| Etapa | Função | Resultado |
+|---|---|---|
+| Detalhes e peças novas | `detalhes_v8()` | juntas do cabeçote, flanges + 32 parafusos das tampas, aletas, tampa de óleo, nervuras e selos de latão no bloco, flange + parafusos + nervuras + bujão do cárter, 8 velas, 2 coletores de escape, coletor de admissão com borboleta, tampa da distribuição, **polia** e **volante** (presos ao virabrequim: giram junto) |
+| Materiais | `materiais_v8()` | materiais procedurais (`MATERIAIS_RENDER`): ferro fundido, alumínio fundido/usinado/polido, aço forjado/polido/zincado, tinta vermelha com verniz, tinta preta, escape queimado, latão, borracha, junta |
+| Chanfro igual | `acabamento_uniforme()` | Bevel de 3 segmentos em tudo (0,3–1,5 mm conforme o tamanho; quem tinha maior mantém), normais endurecidas, suave com bordas vivas a 30° |
+| Luz | `estudio()` | coleção "Estudio": 3 luzes de área, chão escuro e fundo cinza (não mexe na câmera) |
+
+Onde as peças ficam:
+- `V8/Detalhes` e `V8/Coletores` — metade de trás dos detalhes fixos;
+- `V8/Carcaca_Frente` — metade da frente (o que atravessa y = 173 é dividido; o que está todo na frente vai inteiro);
+- `V8/Virabrequim` — `Polia` e `Volante` (filhos do virabrequim).
+
+Esperado: `[encostos] 51 móveis × 42 fixos …: 0 encosto(s) → OK` e uns 410 mil triângulos no V8.
+
+Opções: `acabamento_render_v8(estudio_luz=False)` (sem luz), `conferir=False` (pula encostos),
+`estudio(forca=1.5)` (luz mais forte). Para trocar um material: edite `REGRAS_MATERIAL_V8` ou use
+`m.aplicar_material("Polia", m.material_render("aco_polido"))`.
+
+Erro comum ao dividir peças de detalhe: peça feita de pedaços que se ATRAVESSAM (parafuso + arruela,
+cano entrando no coletor) precisa de `dividir_frente_tras(..., sobrepostas=True)` — sem isso o boolean
+some com pedaços inteiros. `detalhes_v8` já faz isso.

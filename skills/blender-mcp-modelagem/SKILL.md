@@ -11,7 +11,7 @@ Você **faz o trabalho**: chama `mcp__blender__execute_blender_code` e as outras
 
 Arquivos desta skill (leia quando precisar):
 - `scripts/mcp3d.py` — biblioteca de funções (medidas em **mm**). Carregada no Blender na Etapa 0.
-- `references/receitas.md` — receitas testadas (pistão+biela, parafuso, flange, engrenagens, caixa, **motor V8 completo**, **bloco/cabeçotes/cárter em duas metades**) + método para peças novas.
+- `references/receitas.md` — receitas testadas (pistão+biela, parafuso, flange, engrenagens, caixa, **motor V8 completo**, **bloco/cabeçotes/cárter em duas metades**, **acabamento de render do V8**) + método para peças novas.
 - `references/erros-comuns.md` — o que fazer quando der erro ou o resultado não bater.
 
 ---
@@ -109,6 +109,7 @@ Diga também: o que ficou diferente e por quê, o que foi escondido/apagado, e s
 | Arquivo | `arquivo_aberto()` · `ja_esta_aberto(caminho)` · `salvar()` · `enquadrar_camera(alvos)` · `motor_render("EEVEE")` |
 | Motor | `pistao_completo(prefixo, col)` · `biela_completa(nome, col)` · `virabrequim(nome, col, angulos_moentes)` · `centros_moentes(angulos)` · `montar_cilindro(pecas, biela, centro_moente, angulo_cilindro, centro_vira)` · `esconder_colecao(nome)` — ver receita 7 |
 | Carcaça | `bloco_motor_v(col, ys_a, ys_b)` · `cabecotes_v(col, ys_a, ys_b)` · `carter(col, ys_a, ys_b)` · `dividir_frente_tras(alvos, ate_y)` · `encostos(moveis, fixos, quadros)` — ver receita 8 |
+| Render | `acabamento_render_v8()` · `detalhes_v8()` · `materiais_v8()` · `material_render(tipo)` · `acabamento_uniforme()` · `estudio()` · `tubo_curvo(nome, pontos, d)` — ver receita 9 |
 
 Todas as funções de criação aceitam `col="NomeDaColeção"`. Criar de novo um objeto com o mesmo nome
 **na mesma coleção** substitui o antigo (bom para refazer uma peça).

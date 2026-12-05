@@ -27,7 +27,7 @@ import bmesh
 import bpy
 from mathutils import Matrix, Vector
 
-VERSAO = "1.3"
+VERSAO = "1.4"
 
 
 def mm(valor):
@@ -939,13 +939,15 @@ def _aplicar_so(o, mod):
         m_.show_viewport = estava
 
 
-def dividir_frente_tras(alvos, ate_y, col_frente="Carcaca_Frente", dentro_de="V8"):
+def dividir_frente_tras(alvos, ate_y, col_frente="Carcaca_Frente", dentro_de="V8", sobrepostas=False):
     """
     Divide cada peça em DUAS peças de verdade no plano y = ate_y (mm):
       • a de trás mantém o nome (ex.: "Bloco");
       • a da frente vira "<nome>_Frente" na subpasta col_frente (dentro de 'dentro_de').
     Esconder/mostrar a subpasta da frente = abrir/fechar o motor. Bevel e materiais continuam.
     Se a peça já tiver o corte antigo (modificador "Corte"), ele é convertido e a caixa é apagada.
+    sobrepostas=True: para peças feitas de pedaços que se atravessam (parafuso + arruela, canos
+    entrando no coletor). Sem isso o boolean se perde e some com pedaços inteiros.
     """
     objs = [obj(a) if isinstance(a, str) else a for a in alvos]
     cf = colecao(col_frente, dentro_de)
@@ -973,6 +975,7 @@ def dividir_frente_tras(alvos, ate_y, col_frente="Carcaca_Frente", dentro_de="V8
         for alvo, op in ((f, "INTERSECT"), (o, "DIFFERENCE")):
             md = alvo.modifiers.new("_Divide", "BOOLEAN")
             md.operation, md.solver, md.object = op, "EXACT", cx_
+            md.use_self = md.use_hole_tolerant = sobrepostas
             alvo.modifiers.move(len(alvo.modifiers) - 1, 0)   # corta ANTES do bevel
             _aplicar_so(alvo, md)
         apagar(cx_)
@@ -1052,6 +1055,532 @@ def encostos(moveis, fixos, quadros=None):
 
 
 # ============================================================
+# 12. ACABAMENTO DE RENDER DO V8 (detalhes, peças que faltam, materiais, chanfro, estúdio)
+# ============================================================
+# Tudo aqui segue a mesma convenção do motor (receitas 7 e 8): virabrequim no eixo Y,
+# fileira A em -45°, B em +45°, 's' = distância ao longo do cilindro, 'lado' = distância
+# perpendicular (no eixo X local da fileira). Medidas em mm.
+# Peças criadas por estas funções recebem a marca _MARCA: rodar de novo APAGA e refaz (não duplica).
+
+_MARCA = "mcp3d_detalhe_v8"
+_cont_nomes = [0]
+
+
+def _u(nome):
+    """Nome único para peça temporária (as primitivas substituem peça de MESMO nome na coleção)."""
+    _cont_nomes[0] += 1
+    return f"{nome}.{_cont_nomes[0]}"
+
+
+def _marcar(o):
+    o[_MARCA] = True
+    return o
+
+
+def _no_banco(o, ang, y, s, lado=0.0, centro=(0, 0, 150)):
+    """Coloca uma peça feita "em pé" (eixo Z local) no banco: Z local vira o eixo do cilindro,
+    X local vira o 'lado'. Para a fileira A (ang < 0) o lado de DENTRO do V é +lado; para B é -lado."""
+    a = math.radians(ang)
+    o.rotation_euler = (0, a, 0)
+    o.location = _vec_mm(_ponto_banco(ang, y, s, lado, centro))
+    return o
+
+
+def _ponto_banco(ang, y, s, lado=0.0, centro=(0, 0, 150)):
+    a = math.radians(ang)
+    d = Vector((math.sin(a), 0, math.cos(a)))
+    n = Vector((math.cos(a), 0, -math.sin(a)))
+    c = Vector(centro)
+    c.y = y
+    return c + d * s + n * lado
+
+
+def tubo_curvo(nome, pontos, diametro, col="Coleção", resolucao=12):
+    """Cano dobrado passando pelos 'pontos' (lista de (x, y, z) em mm), com pontas fechadas.
+    Bom para coletores, mangueiras, fios. Vira malha comum (dá para cortar/juntar)."""
+    cu = bpy.data.curves.new(_u("_tubo_curvo"), "CURVE")
+    cu.dimensions = "3D"
+    cu.resolution_u = resolucao
+    cu.bevel_mode = "ROUND"
+    cu.bevel_depth = mm(diametro) / 2
+    cu.bevel_resolution = 4
+    cu.use_fill_caps = True
+    sp = cu.splines.new("BEZIER")
+    sp.bezier_points.add(len(pontos) - 1)
+    for bp, p_ in zip(sp.bezier_points, pontos):
+        bp.co = _vec_mm(p_)
+        bp.handle_left_type = bp.handle_right_type = "AUTO"
+    tmp = bpy.data.objects.new(_u("_tubo_curvo"), cu)
+    bpy.context.scene.collection.objects.link(tmp)
+    dg = bpy.context.evaluated_depsgraph_get()
+    dg.update()
+    malha = bpy.data.meshes.new_from_object(tmp.evaluated_get(dg), depsgraph=dg)
+    bpy.data.objects.remove(tmp, do_unlink=True)
+    bpy.data.curves.remove(cu)
+    bm = bmesh.new()
+    bm.from_mesh(malha)
+    bpy.data.meshes.remove(malha)
+    # a curva faz a tampa da ponta como peça solta: costura com o cano (malha fechada = corte limpo)
+    bmesh.ops.remove_doubles(bm, verts=bm.verts, dist=mm(0.01))
+    bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+    return _objeto_de_bmesh(nome, bm, col)
+
+
+def _parafuso(col, chave, altura, centro=(0, 0, 0), eixo="Z"):
+    """Cabeça sextavada com arruela embaixo (peça solta; depois junte várias com juntar)."""
+    p_ = prisma_hexagonal(_u("_paraf"), chave, altura, centro=(0, 0, 0), eixo="Z", col=col)
+    a_ = cilindro(_u("_arruela"), chave * 1.35, 1.0, centro=(0, 0, -altura / 2 - 0.4), segmentos=20, col=col)
+    junto = juntar(_u("_parafuso"), [p_, a_], col=col)
+    if eixo.upper() != "Z":
+        junto.data.transform(_GIRO_EIXO[eixo.upper()])
+    junto.location = _vec_mm(centro)
+    return junto
+
+
+def _anel_escalonado(col, y_ini, y_fim, centro_xz, camadas):
+    """Pilha de discos ocos ao longo de Y (polia com canais). camadas = [(d_ext, d_int, largura), ...]."""
+    pecas, y = [], y_ini
+    passo = -1 if y_fim < y_ini else 1
+    for d_e, d_i, larg in camadas:
+        yc = y + passo * larg / 2
+        pecas.append(tubo(_u("_disco"), d_e, d_i, larg + 0.02, centro=(centro_xz[0], yc, centro_xz[1]), eixo="Y",
+                          segmentos=96, col=col))
+        y += passo * larg
+    return pecas
+
+
+def detalhes_v8(col_tras="Detalhes", col_coletores="Coletores", col_frente="Carcaca_Frente", dentro_de="V8",
+                ys_a=(11, 111, 211, 311), ys_b=(35, 135, 235, 335), centro=(0, 0, 150), angulo_banco=45,
+                diametro=86, deck=222, parede=9, raio_carcaca=95, altura_cabecote=55, altura_tampa=38,
+                ate_y=173, virabrequim="Virabrequim", col_girando="Virabrequim"):
+    """
+    Detalhes de render e peças que faltavam no V8 (mesmas medidas das receitas 7 e 8):
+      • juntas do cabeçote, flange + 8 parafusos de cada lado da tampa, aletas e tampa de óleo;
+      • nervuras e selos (bujões de latão) no bloco; flange, parafusos, nervuras e bujão do cárter;
+      • velas (cachimbos) e coletores de ESCAPE (um por fileira) + coletor de ADMISSÃO com borboleta;
+      • tampa da distribuição na frente; POLIA e VOLANTE presos ao virabrequim (giram junto).
+    As peças fixas que atravessam o plano y = ate_y são divididas em trás/frente como a carcaça.
+    Rodar de novo apaga os detalhes antigos e refaz. Devolve {coleção: [nomes]}.
+    """
+    # --- limpa a rodada anterior ---------------------------------------------------------
+    for o in [o for o in bpy.data.objects if o.get(_MARCA)]:
+        apagar(o)
+    ct = colecao(col_tras, dentro_de)
+    cc = colecao(col_coletores, dentro_de)
+    cf = colecao(col_frente, dentro_de)
+    cg = colecao(col_girando, dentro_de)
+    cx, cy, cz = centro
+    y0, y1 = _extensao_y(ys_a, ys_b, diametro, parede)
+    comp, ym = y1 - y0, (y0 + y1) / 2
+    largura = diametro + 2 * parede + 6
+    z_trilho = cz - raio_carcaca - 5
+    meia_larg_bloco = raio_carcaca + parede
+    s_cab, s_tampa = deck + altura_cabecote, deck + altura_cabecote + altura_tampa
+    bancos = (("A", -angulo_banco, ys_a), ("B", angulo_banco, ys_b))
+    fixas = {}          # nome -> coleção de trás
+
+    def guarda(nome, pecas, col):
+        o = juntar(nome, pecas, col=col)
+        fixas[o.name] = col
+        return o
+
+    # --- juntas do cabeçote (aparecem como uma linha escura entre bloco e cabeçote) -------
+    juntas = []
+    for _, ang, _ys in bancos:
+        j = caixa(_u("_junta"), largura + 3, comp + 3, 1.6, col=ct)
+        juntas.append(_no_banco(j, ang, ym, deck, 0, centro))
+    guarda("Juntas_Cabecote", juntas, ct)
+
+    # --- tampa de válvulas: flange, parafusos, aletas, tampa de óleo ----------------------
+    flanges, parafs, aletas = [], [], []
+    comp_tampa = comp - 24
+    ys_paraf = [ym - comp_tampa / 2 + 20 + i * (comp_tampa - 40) / 7 for i in range(8)]
+    for _, ang, _ys in bancos:
+        f = caixa(_u("_flange"), largura - 2, comp_tampa + 12, 4, col=ct)
+        flanges.append(_no_banco(f, ang, ym, s_cab + 2, 0, centro))
+        for yy in ys_paraf:
+            for lado in (-50, 50):
+                pf = _parafuso(ct, 7, 4)
+                parafs.append(_no_banco(pf, ang, yy, s_cab + 4 + 2.7, lado, centro))
+        for lado in (-24, -12, 0, 12, 24):
+            al = caixa(_u("_aleta"), 4, comp_tampa - 90, 6, col=ct)
+            aletas.append(_no_banco(al, ang, ym + 20, s_tampa + 2, lado, centro))
+    guarda("Flanges_Tampa", flanges, ct)
+    guarda("Parafusos_Tampas", parafs, ct)
+    guarda("Aletas_Tampas", aletas, ct)
+    t1 = cilindro(_u("_tampa_oleo"), 36, 12, segmentos=48, col=ct)
+    t2 = cilindro(_u("_tampa_oleo2"), 26, 5, centro=(0, 0, 8), segmentos=48, col=ct)
+    t3 = torus(_u("_tampa_oleo3"), 36, 4, centro=(0, 0, 6), segmentos=48, segmentos_tubo=8, col=ct)
+    to = juntar("Tampa_Oleo", [t1, t2, t3], col=ct)
+    _no_banco(to, -angulo_banco, ym - comp_tampa / 2 + 28, s_tampa + 5.5, 0, centro)
+    fixas[to.name] = ct
+
+    # --- bloco: nervuras laterais e selos de latão -----------------------------------------
+    nerv, selos = [], []
+    for sinal in (-1, 1):
+        xb = sinal * meia_larg_bloco
+        for yy in (y0 + 30, ym - 112, ym - 12, ym + 88, y1 - 30):
+            pts = [(xb - sinal * 1, z_trilho + 8), (xb + sinal * 6, z_trilho + 14),
+                   (xb + sinal * 6, z_trilho + 112), (xb - sinal * 1, z_trilho + 122)]
+            if sinal > 0:
+                pts.reverse()
+            nerv.append(perfil_extrudado(_u("_nervura"), pts, 8, centro=(0, yy, 0), plano="XZ", col=ct))
+        for yy in (ym - 62, ym + 38, ym + 138):
+            selos.append(cilindro(_u("_selo"), 30, 3, centro=(xb + sinal * 0.5, yy, z_trilho + 70), eixo="X",
+                                  segmentos=40, col=ct))
+    guarda("Nervuras_Bloco", nerv, ct)
+    guarda("Selos_Bloco", selos, ct)
+
+    # --- cárter: flange com parafusos, nervuras, bujão ------------------------------------
+    fl = caixa("Flange_Carter", 2 * meia_larg_bloco + 24, comp + 24, 6, centro=(cx, ym, z_trilho), col=ct)
+    boolean(fl, caixa(_u("_vao"), 2 * raio_carcaca + 10, comp - 8, 8, centro=(cx, ym, z_trilho), col=ct))
+    fixas[fl.name] = ct
+    pc = []
+    for i in range(8):
+        yy = y0 + 12 + i * (comp - 24) / 7
+        for sinal in (-1, 1):
+            pc.append(_parafuso(ct, 8, 4, centro=(sinal * (meia_larg_bloco + 7), yy, z_trilho - 3 - 2.4), eixo="Z"))
+    for yy in (y0 - 6, y1 + 6):
+        for xx in (-60, 0, 60):
+            pc.append(_parafuso(ct, 8, 4, centro=(xx, yy, z_trilho - 3 - 2.4), eixo="Z"))
+    for o in pc:      # cabeça para baixo
+        o.rotation_euler = (math.pi, 0, 0)
+    guarda("Parafusos_Carter", pc, ct)
+    z_fundo = z_trilho - 45
+    nc = [caixa(_u("_nerv_carter"), 2 * meia_larg_bloco - 30, 6, 4, centro=(cx, yy, z_fundo - 1.5), col=ct)
+          for yy in (y0 + 70, y0 + 160, y0 + 250, y0 + 340)]
+    guarda("Nervuras_Carter", nc, ct)
+    bj = _parafuso(ct, 17, 6, centro=(cx, y1 - 40, z_fundo - 3.7), eixo="Z")
+    bj.rotation_euler = (math.pi, 0, 0)          # arruela para cima, encostada no fundo do cárter
+    guarda("Bujao_Carter", [bj], ct)
+
+    # --- velas (cachimbos de borracha no lado de fora de cada cabeçote) -------------------
+    velas = []
+    for _, ang, ys in bancos:
+        fora = -1 if ang < 0 else 1           # lado de FORA do V
+        for yy in ys:
+            v1 = cilindro(_u("_cachimbo"), 16, 38, eixo="X", segmentos=32, col=ct)
+            v2 = cilindro(_u("_colar"), 21, 6, centro=(-fora * 13, 0, 0), eixo="X", segmentos=32, col=ct)
+            v3 = cilindro(_u("_ponta"), 10, 10, centro=(fora * 22, 0, 0), eixo="X", segmentos=24, col=ct)
+            vj = juntar(_u("_vela"), [v1, v2, v3], col=ct)
+            velas.append(_no_banco(vj, ang, yy + 34, s_cab - 15, fora * (largura / 2 + 18), centro))
+    guarda("Velas", velas, ct)
+
+    # --- escape: flange por porta + cano por cilindro + coletor que sai por trás ----------
+    for letra, ang, ys in bancos:
+        fora = -1 if ang < 0 else 1
+        xs = fora * 250
+        pecas = []
+        for yy in ys:
+            fp = caixa(_u("_flange_esc"), 6, 44, 46, col=cc)
+            pecas.append(_no_banco(fp, ang, yy, s_cab - 27, fora * (largura / 2 + 3), centro))
+            p0 = _ponto_banco(ang, yy, s_cab - 27, fora * (largura / 2 - 5), centro)
+            p1 = _ponto_banco(ang, yy, s_cab - 27, fora * (largura / 2 + 35), centro)
+            pts = [tuple(p0), tuple(p1), (xs, yy, cz + 55), (xs, yy, cz + 22)]
+            pecas.append(tubo_curvo(_u("_cano"), pts, 38, col=cc))
+        ymin, ymax = min(ys), max(ys)
+        pecas.append(tubo_curvo(_u("_coletor"), [(xs, ymin - 22, cz + 15), (xs, ymax, cz + 15),
+                                             (xs, y1 + 10, cz - 5), (xs, y1 + 90, cz - 40)], 54, col=cc))
+        guarda(f"Escape_{letra}", pecas, cc)
+
+    # --- admissão: plenum no meio do V + 8 dutos + corpo de borboleta na frente ------------
+    z_pl = cz + 195
+    pecas = [cilindro(_u("_plenum"), 90, comp - 100, centro=(cx, ym - 8, z_pl), eixo="Y", col=cc)]
+    for _, ang, ys in bancos:
+        dentro = 1 if ang < 0 else -1          # +lado = dentro do V na fileira A
+        sx = -1 if ang < 0 else 1
+        for yy in ys:
+            p0 = _ponto_banco(ang, yy, s_cab - 27, dentro * (largura / 2 - 5), centro)
+            p1 = _ponto_banco(ang, yy, s_cab - 27, dentro * (largura / 2 + 25), centro)
+            pts = [tuple(p0), tuple(p1), (sx * 60, yy, z_pl + 27), (sx * 22, yy, z_pl + 6)]
+            pecas.append(tubo_curvo(_u("_duto"), pts, 36, col=cc))
+    y_pl0 = ym - 8 - (comp - 100) / 2
+    pecas.append(cilindro(_u("_borboleta"), 70, 40, centro=(cx, y_pl0 - 18, z_pl), eixo="Y", col=cc))
+    pecas.append(tubo(_u("_boca"), 80, 62, 8, centro=(cx, y_pl0 - 40, z_pl), eixo="Y", col=cc))
+    guarda("Coletor_Admissao", pecas, cc)
+
+    # --- tampa da distribuição (só existe na frente) ---------------------------------------
+    perfil = [(-70, z_trilho + 12), (70, z_trilho + 12), (95, cz - 30), (95, cz + 40),
+              (55, cz + 108), (-55, cz + 108), (-95, cz + 40), (-95, cz - 30)]
+    td = perfil_extrudado("Tampa_Distribuicao_Frente", perfil, 8, centro=(0, y0 - 4, 0), plano="XZ", col=cf)
+    furo(td, 46, 20, (cx, y0 - 4, cz), eixo="Y")
+    ptd = [_parafuso(cf, 8, 4, centro=(xx, y0 - 8 - 2.4, zz), eixo="Y")
+           for xx, zz in ((-80, z_trilho + 45), (80, z_trilho + 45), (-85, cz + 35), (85, cz + 35),
+                          (-45, cz + 95), (45, cz + 95))]
+    for o in ptd:
+        o.rotation_euler = (0, 0, math.pi)
+    ptd = juntar("Parafusos_Distribuicao_Frente", ptd, col=cf)
+    for o in (td, ptd):
+        _marcar(o)
+
+    # --- polia (frente) e volante (trás): giram com o virabrequim --------------------------
+    vb = obj(virabrequim)
+    bpy.context.view_layer.update()
+    vy0, vy1 = [v.y * 1000 for v in _caixa_mundo(vb)][0], [v.y * 1000 for v in _caixa_mundo(vb)][1]
+    pol = [cilindro(_u("_ponta_eixo"), 40, (vy0 + 0.5) - (y0 - 17), centro=(cx, ((vy0 + 0.5) + (y0 - 17)) / 2, cz),
+                    eixo="Y", col=cg)]
+    yp = y0 - 15
+    pol += _anel_escalonado(cg, yp, yp - 30, (cx, cz),
+                            [(150, 120, 3)] + [(150, 120, 3), (138, 120, 3)] * 4 + [(150, 120, 3)])
+    pol.append(tubo(_u("_alma"), 122, 50, 8, centro=(cx, yp - 15, cz), eixo="Y", col=cg))
+    pol.append(cilindro(_u("_cubo"), 60, 32, centro=(cx, yp - 16, cz), eixo="Y", col=cg))
+    pol.append(_parafuso(cg, 22, 8, centro=(cx, yp - 36.5, cz), eixo="Y"))
+    pol[-1].rotation_euler = (0, 0, math.pi)
+    polia = juntar("Polia", pol, col=cg)
+    yv = y1 + 17
+    vol = [cilindro(_u("_flange_vol"), 56, yv - (vy1 - 0.5), centro=(cx, (yv + vy1 - 0.5) / 2, cz), eixo="Y", col=cg),
+           cilindro(_u("_disco_vol"), 280, 22, centro=(cx, yv + 11, cz), eixo="Y", segmentos=128, col=cg),
+           engrenagem(_u("_coroa"), 118, 2.5, 12, centro=(cx, yv + 11, cz), eixo="Y", col=cg)]
+    for px, _py, pz in posicoes_circulo(6, 70, centro=(cx, 0, cz), plano="XZ"):
+        vol.append(_parafuso(cg, 12, 6, centro=(px, yv + 22 + 3.4, pz), eixo="Y"))
+    volante = juntar("Volante", vol, col=cg)
+    bpy.context.view_layer.update()
+    for o in (polia, volante):
+        _marcar(o)
+        o.parent = vb
+        o.matrix_parent_inverse = vb.matrix_world.inverted()
+
+    # --- divide o que atravessa o corte; o que está todo na frente vai para a frente -------
+    for nome, col_t in list(fixas.items()):
+        o = obj(nome)
+        _marcar(o)
+        mn, mx = _caixa_mundo(o)
+        if mx.y * 1000 <= ate_y + 0.01:
+            o.name = nome + "_Frente"
+            mover_para_colecao(o, col_frente, dentro_de)
+        elif mn.y * 1000 < ate_y - 0.01:
+            dividir_frente_tras([o], ate_y, col_frente=col_frente, dentro_de=dentro_de, sobrepostas=True)
+            _marcar(obj(nome + "_Frente"))
+    feitas = {}
+    for c in (ct, cc, cf, cg):
+        feitas[c.name] = sorted(o.name for o in c.objects if o.get(_MARCA))
+    return feitas
+
+
+# --- materiais de render (procedurais: textura fina de fundição/usinagem, sem imagens) ----
+# tipo: (cor, metálico, rugosidade, variação da rugosidade, relevo, escala do grão, verniz, cor2 ou None)
+MATERIAIS_RENDER = {
+    "ferro_fundido":    ((0.17, 0.17, 0.175), 0.85, 0.62, 0.12, 0.30, 900, 0.0, None),
+    "aluminio_fundido": ((0.62, 0.63, 0.64), 1.0, 0.46, 0.10, 0.18, 700, 0.0, None),
+    "aluminio_usinado": ((0.80, 0.81, 0.82), 1.0, 0.26, 0.06, 0.03, 300, 0.0, None),
+    "aluminio_polido":  ((0.92, 0.92, 0.93), 1.0, 0.10, 0.04, 0.0, 200, 0.0, None),
+    "aco_forjado":      ((0.50, 0.50, 0.52), 1.0, 0.34, 0.08, 0.06, 500, 0.0, None),
+    "aco_polido":       ((0.76, 0.76, 0.77), 1.0, 0.12, 0.03, 0.0, 200, 0.0, None),
+    "aco_usinado":      ((0.58, 0.58, 0.60), 1.0, 0.24, 0.06, 0.03, 300, 0.0, None),
+    "aco_escuro":       ((0.10, 0.10, 0.11), 1.0, 0.32, 0.08, 0.04, 400, 0.0, None),
+    "aco_zincado":      ((0.72, 0.70, 0.62), 1.0, 0.30, 0.08, 0.03, 400, 0.0, None),
+    "tinta_vermelha":   ((0.50, 0.02, 0.015), 0.0, 0.32, 0.06, 0.03, 250, 1.0, None),
+    "tinta_preta":      ((0.02, 0.02, 0.022), 0.0, 0.42, 0.08, 0.05, 250, 0.6, None),
+    "escape":           ((0.30, 0.24, 0.19), 1.0, 0.45, 0.15, 0.12, 500, 0.0, (0.13, 0.12, 0.15)),
+    "latao":            ((0.91, 0.78, 0.42), 1.0, 0.30, 0.06, 0.02, 300, 0.0, None),
+    "borracha":         ((0.015, 0.015, 0.015), 0.0, 0.75, 0.08, 0.05, 600, 0.0, None),
+    "junta":            ((0.05, 0.05, 0.055), 0.2, 0.55, 0.10, 0.10, 800, 0.0, None),
+}
+
+
+def _porta(portas, identificador):
+    """Entrada/saída de um nó pelo identificador interno (o nó Mix tem várias com o mesmo nome)."""
+    return next(p_ for p_ in portas if p_.identifier == identificador)
+
+
+def material_render(tipo, nome=None):
+    """Material realista pronto (tipo = chave de MATERIAIS_RENDER). Grão em coordenadas do objeto,
+    então o tamanho do grão é o mesmo em peça grande e pequena. Recria os nós se já existir."""
+    cor, met, rug, var, relevo, escala, verniz, cor2 = MATERIAIS_RENDER[tipo]
+    nome = nome or "R_" + tipo.title().replace("_", "_")
+    mat = bpy.data.materials.get(nome) or bpy.data.materials.new(nome)
+    mat.use_nodes = True
+    nt = mat.node_tree
+    nt.nodes.clear()
+    N = nt.nodes.new
+    saida = N("ShaderNodeOutputMaterial"); saida.location = (600, 0)
+    bsdf = N("ShaderNodeBsdfPrincipled"); bsdf.location = (300, 0)
+    nt.links.new(bsdf.outputs["BSDF"], saida.inputs["Surface"])
+    coord = N("ShaderNodeTexCoord"); coord.location = (-900, 0)
+    grao = N("ShaderNodeTexNoise"); grao.location = (-650, 100)
+    grao.inputs["Scale"].default_value = escala
+    grao.inputs["Detail"].default_value = 6.0
+    grao.inputs["Roughness"].default_value = 0.6
+    nt.links.new(coord.outputs["Object"], grao.inputs["Vector"])
+    # rugosidade variando um pouco (metal real nunca é uniforme)
+    mr = N("ShaderNodeMapRange"); mr.location = (-350, 150)
+    mr.inputs["From Min"].default_value, mr.inputs["From Max"].default_value = 0.3, 0.7
+    mr.inputs["To Min"].default_value, mr.inputs["To Max"].default_value = max(0.02, rug - var), min(1.0, rug + var)
+    nt.links.new(grao.outputs["Fac"], mr.inputs["Value"])
+    nt.links.new(mr.outputs["Result"], bsdf.inputs["Roughness"])
+    # cor: leve variação (ou duas cores, no escape "queimado")
+    mix = N("ShaderNodeMix"); mix.location = (-100, 250)
+    mix.data_type = "RGBA"
+    a_, b_ = cor, cor2 if cor2 else tuple(c * 0.8 for c in cor)
+    _porta(mix.inputs, "A_Color").default_value = (*a_, 1.0)
+    _porta(mix.inputs, "B_Color").default_value = (*b_, 1.0)
+    if cor2:
+        manchas = N("ShaderNodeTexNoise"); manchas.location = (-650, 400)
+        manchas.inputs["Scale"].default_value = 18.0
+        manchas.inputs["Detail"].default_value = 3.0
+        nt.links.new(coord.outputs["Object"], manchas.inputs["Vector"])
+        nt.links.new(manchas.outputs["Fac"], _porta(mix.inputs, "Factor_Float"))
+    else:
+        meio = N("ShaderNodeMath"); meio.location = (-350, 400)
+        meio.operation = "MULTIPLY"
+        meio.inputs[1].default_value = 0.5
+        nt.links.new(grao.outputs["Fac"], meio.inputs[0])
+        nt.links.new(meio.outputs["Value"], _porta(mix.inputs, "Factor_Float"))
+    nt.links.new(_porta(mix.outputs, "Result_Color"), bsdf.inputs["Base Color"])
+    bsdf.inputs["Metallic"].default_value = met
+    if relevo > 0:
+        bump = N("ShaderNodeBump"); bump.location = (0, -250)
+        bump.inputs["Strength"].default_value = relevo
+        bump.inputs["Distance"].default_value = 0.0004
+        nt.links.new(grao.outputs["Fac"], bump.inputs["Height"])
+        nt.links.new(bump.outputs["Normal"], bsdf.inputs["Normal"])
+    if verniz > 0:
+        bsdf.inputs["Coat Weight"].default_value = verniz
+        bsdf.inputs["Coat Roughness"].default_value = 0.06
+    mat.diffuse_color = (*cor, 1.0)        # cor no modo Solid
+    mat.metallic, mat.roughness = met, rug
+    return mat
+
+
+# nome da peça (sem "_Frente") -> tipo de material. Ordem importa: a primeira regra que bate vale.
+REGRAS_MATERIAL_V8 = [
+    (lambda n: n.startswith("Bloco") or n == "Nervuras_Bloco", "ferro_fundido"),
+    (lambda n: n == "Selos_Bloco", "latao"),
+    (lambda n: n.startswith("Cabecote"), "aluminio_fundido"),
+    (lambda n: n.startswith("Tampa_Valvulas") or n == "Flanges_Tampa", "tinta_vermelha"),
+    (lambda n: n == "Aletas_Tampas", "aluminio_polido"),
+    (lambda n: n in ("Tampa_Oleo", "Velas"), "borracha"),
+    (lambda n: n == "Juntas_Cabecote", "junta"),
+    (lambda n: n.startswith("Parafusos") or n == "Bujao_Carter", "aco_zincado"),
+    (lambda n: n in ("Carter", "Flange_Carter", "Nervuras_Carter"), "tinta_preta"),
+    (lambda n: n in ("Coletor_Admissao", "Tampa_Distribuicao"), "aluminio_fundido"),
+    (lambda n: n.startswith("Escape"), "escape"),
+    (lambda n: n == "Virabrequim" or n.endswith("_Biela"), "aco_forjado"),
+    (lambda n: n.endswith("_Pistao"), "aluminio_usinado"),
+    (lambda n: n.endswith("_Pino"), "aco_polido"),
+    (lambda n: "_Anel_" in n, "aco_escuro"),
+    (lambda n: n == "Polia", "aco_escuro"),
+    (lambda n: n == "Volante", "aco_usinado"),
+]
+
+
+def materiais_v8(colecao_motor="V8"):
+    """Troca o material de cada peça do V8 pelo material de render certo (pelas REGRAS_MATERIAL_V8).
+    Devolve {tipo: quantidade}. Peças que nenhuma regra conhece ficam como estão."""
+    cont = {}
+    for o in bpy.data.collections[colecao_motor].all_objects:
+        if o.type != "MESH":
+            continue
+        base = o.name[:-7] if o.name.endswith("_Frente") else o.name
+        tipo = next((t for regra, t in REGRAS_MATERIAL_V8 if regra(base)), None)
+        if tipo:
+            aplicar_material(o, material_render(tipo, "R_" + tipo))
+            cont[tipo] = cont.get(tipo, 0) + 1
+    return cont
+
+
+def acabamento_uniforme(colecao_motor="V8", angulo=30):
+    """Mesmo acabamento em TODAS as peças: chanfro de 3 segmentos (largura proporcional à peça,
+    0,3–1,5 mm; quem já tinha chanfro maior, como a tampa arredondada, mantém), normais
+    "endurecidas" e sombreamento suave com bordas vivas acima de 'angulo'. Devolve quantas peças."""
+    n = 0
+    for o in bpy.data.collections[colecao_motor].all_objects:
+        if o.type != "MESH":
+            continue
+        menor = min(d for d in o.dimensions if d > 0) * 1000
+        regra = max(0.3, min(1.5, 0.012 * menor))
+        antes = o.modifiers.get("Bevel")
+        largura = max(regra, antes.width * 1000 if antes else 0)
+        segs = max(3, antes.segments if antes else 0)
+        md = bevel(o, largura, segmentos=segs, angulo=angulo)
+        md.harden_normals = True
+        md.use_clamp_overlap = True
+        suavizar(o, angulo)
+        n += 1
+    return n
+
+
+def estudio(alvo="V8", forca=1.0):
+    """Luz de estúdio para render: 3 luzes de área (principal, preenchimento, contorno), chão escuro
+    e fundo cinza, na coleção "Estudio" (fora do V8). Rodar de novo refaz. Não mexe na câmera."""
+    col = colecao("Estudio")
+    for o in list(col.objects):
+        bpy.data.objects.remove(o, do_unlink=True)
+    objs = [o for o in bpy.data.collections[alvo].all_objects if o.type == "MESH"] if isinstance(alvo, str) else alvo
+    mins, maxs = zip(*[_caixa_mundo(o) for o in objs])
+    mn = Vector((min(v.x for v in mins), min(v.y for v in mins), min(v.z for v in mins)))
+    mx = Vector((max(v.x for v in maxs), max(v.y for v in maxs), max(v.z for v in maxs)))
+    c, t = (mn + mx) / 2, (mx - mn).length
+    alvo_vazio = bpy.data.objects.new("Estudio_Alvo", None)
+    col.objects.link(alvo_vazio)
+    alvo_vazio.location = c
+    for nome, dir_, pot, tam, cor in (("Luz_Principal", (-1.0, -1.2, 1.1), 90, 0.9, (1.0, 0.96, 0.9)),
+                                     ("Luz_Preenchimento", (1.3, -0.8, 0.4), 27, 1.4, (0.9, 0.95, 1.0)),
+                                     ("Luz_Contorno", (0.4, 1.4, 1.0), 80, 0.7, (1.0, 1.0, 1.0))):
+        ld = bpy.data.lights.get(nome) or bpy.data.lights.new(nome, "AREA")
+        ld.shape, ld.size, ld.energy, ld.color = "DISK", tam * t, pot * forca * t * t, cor
+        lo = bpy.data.objects.new(nome, ld)
+        col.objects.link(lo)
+        lo.location = c + Vector(dir_).normalized() * t * 1.6
+        tr = lo.constraints.new("TRACK_TO")
+        tr.target, tr.track_axis, tr.up_axis = alvo_vazio, "TRACK_NEGATIVE_Z", "UP_Y"
+    me = bpy.data.meshes.new("Estudio_Chao")
+    bm = bmesh.new()
+    bmesh.ops.create_grid(bm, x_segments=1, y_segments=1, size=t * 4)
+    bm.to_mesh(me); bm.free()
+    chao = bpy.data.objects.new("Estudio_Chao", me)
+    col.objects.link(chao)
+    chao.location = (c.x, c.y, mn.z - 0.0005)
+    mat_chao = material("R_Chao_Estudio", cor=(0.035, 0.035, 0.04), metalico=0.0, rugosidade=0.35)
+    chao.data.materials.append(mat_chao)
+    w = bpy.context.scene.world or bpy.data.worlds.new("Mundo")
+    bpy.context.scene.world = w
+    w.use_nodes = True
+    fundo = next((n_ for n_ in w.node_tree.nodes if n_.type == "BACKGROUND"), None)
+    if fundo is not None:
+        fundo.inputs["Color"].default_value = (0.045, 0.047, 0.052, 1.0)
+        fundo.inputs["Strength"].default_value = 1.0
+    return col
+
+
+def acabamento_render_v8(estudio_luz=True, conferir=True, salvar_arquivo=True, **medidas):
+    """
+    Tudo de uma vez no V8 já montado (receitas 7 + 8): detalhes e peças novas, materiais de render,
+    acabamento uniforme, luz de estúdio, conferência de encostos e salvamento.
+    Pode rodar de novo: refaz os detalhes sem duplicar.
+    """
+    import time
+    t0 = time.time()
+    feitas = detalhes_v8(**medidas)
+    for c, nomes in feitas.items():
+        print(f"[detalhes] V8/{c}: {len(nomes)} → {', '.join(nomes)}")
+    print("[materiais]", materiais_v8())
+    print("[acabamento] peças com chanfro + suave:", acabamento_uniforme())
+    if estudio_luz:
+        estudio()
+        print("[estudio] 3 luzes + chão + fundo")
+    if conferir:
+        moveis = [o for nome in ("Virabrequim", "Pistoes", "Aneis", "Pinos", "Bielas")
+                  if nome in bpy.data.collections for o in bpy.data.collections[nome].all_objects]
+        fixos = [o for o in bpy.data.collections["V8"].all_objects if o.type == "MESH" and o not in moveis]
+        cena = bpy.context.scene
+        encostos(moveis, fixos, quadros=list(range(cena.frame_start, cena.frame_end + 1, 4)))
+    dg = bpy.context.evaluated_depsgraph_get()
+    tri = 0
+    for o in bpy.data.collections["V8"].all_objects:
+        if o.type == "MESH":
+            me = o.evaluated_get(dg).to_mesh()
+            me.calc_loop_triangles()
+            tri += len(me.loop_triangles)
+            o.evaluated_get(dg).to_mesh_clear()
+    print(f"[total] V8 com {tri:,} triângulos".replace(",", "."))
+    if salvar_arquivo and bpy.data.filepath:
+        salvar()
+        print("salvo")
+    print(f"[tempo] {time.time() - t0:.1f} s")
+
+
+# ============================================================
 # 11. AJUDA
 # ============================================================
 def ajuda():
@@ -1072,4 +1601,5 @@ MOTOR   pistao_completo(prefixo, col) · biela_completa(nome, col) · virabrequi
         centros_moentes(angulos, curso, passo, comp_moente, centro) · esconder_colecao(nome)
         montar_cilindro(pecas_pistao, biela, centro_moente, angulo_cilindro, centro_virabrequim)  (ver receita 7)
 CARCAÇA bloco_motor_v(col, ys_a, ys_b) · cabecotes_v(col, ys_a, ys_b) · carter(col, ys_a, ys_b)
+RENDER  acabamento_render_v8() · detalhes_v8() · materiais_v8() · material_render(tipo) · acabamento_uniforme() · estudio() · tubo_curvo(nome, pontos, d)  (receita 9)
         dividir_frente_tras(alvos, ate_y) · encostos(moveis, fixos, quadros)  (ver receita 8)"""
