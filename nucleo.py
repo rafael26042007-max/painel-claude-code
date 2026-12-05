@@ -27,6 +27,7 @@ NOME_OK = re.compile(r"^[a-z0-9][a-z0-9-]{0,63}$")
 SESSAO_OK = re.compile(r"^[A-Za-z0-9-]{1,100}$")
 MODELO_OK = re.compile(r"^[A-Za-z0-9.:/_\-\[\]]{1,80}$")   # aceita "gemma4:26b"
 MODOS = ["default", "acceptEdits", "auto", "plan", "dontAsk", "bypassPermissions"]
+ESFORCOS = ["auto", "low", "medium", "high", "xhigh", "max"]   # "auto" = o app escolhe
 LIMITE_DOWNLOAD = 200 * 1024 * 1024
 WINDOWS = os.name == "nt"
 ARQ_CONFIG = Path.home() / ".painel-claude-code.json"
@@ -38,6 +39,7 @@ CONFIG_PADRAO = {
     "modelo": "gemma4:26b",
     "cwd": str(Path.home()),
     "modo": "auto",
+    "esforco": "auto",                          # força: o app escolhe conforme a mensagem
     "auto_atualizar": True,                     # confere atualização ao abrir
 }
 
@@ -119,6 +121,39 @@ def _sem_janela():
 
 
 # ============================================================
+# 2b. FORÇA AUTOMÁTICA — escolhe o esforço olhando a mensagem
+# ============================================================
+_PALAVRAS_PESADAS = (
+    "crie", "criar", "cria", "implemente", "implementar", "refatore", "refatorar", "corrija", "corrigir",
+    "conserte", "depure", "debug", "bug", "erro", "exception", "traceback", "otimize", "otimizar",
+    "analise", "analisar", "revise", "revisar", "arquitetura", "migre", "migrar", "teste", "testes",
+    "projeto", "sistema", "banco de dados", "api", "passo a passo", "explique em detalhes", "modele",
+    "modelar", "script", "função", "classe", "algoritmo", "deploy",
+)
+_EXTENSOES = re.compile(r"\.(py|js|ts|tsx|jsx|cs|c|cpp|h|java|html|css|json|sql|md|blend|scad|unity|bat|sh)\b", re.I)
+
+
+def escolher_esforco(texto):
+    """
+    Regra simples (sem gastar o modelo):
+      • baixa  → mensagem curta, sem código e sem pedido de trabalho ("opa", "valeu", "que horas são?")
+      • alta   → tem bloco de código, caminho/arquivo, mensagem longa ou palavra de trabalho pesado
+      • média  → o resto
+    Devolve "low", "medium" ou "high".
+    """
+    t = (texto or "").strip().lower()
+    pesado = any(p in t for p in _PALAVRAS_PESADAS)
+    tem_codigo = "```" in t or "\n    " in t or bool(_EXTENSOES.search(t)) or "\\" in t or "/" in t
+    if t.startswith("/"):            # chamou uma skill: deixa no médio pra cima
+        return "high" if (pesado or len(t) > 200) else "medium"
+    if tem_codigo or len(t) > 400 or t.count("\n") > 5 or (pesado and len(t) > 40):
+        return "high"
+    if len(t) <= 80 and not pesado:
+        return "low"
+    return "medium"
+
+
+# ============================================================
 # 3. CONVERSAR COM O CLAUDE CODE (streaming)
 # ============================================================
 class ExecucaoClaude:
@@ -149,6 +184,9 @@ class ExecucaoClaude:
             if not MODELO_OK.match(modelo):
                 raise RuntimeError("Nome de modelo inválido.")
             cmd += ["--model", modelo]
+        esforco = cfg.get("esforco_efetivo")          # já resolvido pela janela (auto -> low/medium/high)
+        if esforco in ESFORCOS and esforco != "auto":
+            cmd += ["--effort", esforco]
 
         extra = ({"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.CREATE_NO_WINDOW}
                  if WINDOWS else {"start_new_session": True})

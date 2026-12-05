@@ -1,3 +1,4 @@
-1.1.2
-- Cada conexão lembra o seu próprio modelo: ao trocar para "Conta Anthropic" o modelo fica vazio (usa o mesmo do terminal) e ao voltar para o Ollama ele volta para o modelo local que você usava.
-- Na conta Anthropic, a lista de modelos mostra os apelidos opus, sonnet e haiku.
+1.2.0
+- Nova opção "Força" (embaixo da Conexão). Na Automática, o app escolhe sozinho: mensagens simples como "opa" vão em força baixa, pedidos de código ou de arquivos vão em alta, o resto em média.
+- Você também pode travar a força em Baixa, Média, Alta, Muito alta ou Máxima.
+- A barra de status mostra a força usada em cada mensagem.

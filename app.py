@@ -250,6 +250,20 @@ class PaginaChat(QWidget):
         nova = QPushButton("Nova conversa")
         nova.clicked.connect(self.nova_conversa)
         topo.addWidget(nova, 1, 4)
+
+        # --- força (effort) ---
+        topo.addWidget(QLabel("Força"), 2, 0)
+        self.esforco = QComboBox()
+        nomes_forca = {"auto": "Automática (o app escolhe)", "low": "Baixa", "medium": "Média",
+                       "high": "Alta", "xhigh": "Muito alta", "max": "Máxima"}
+        for e in nucleo.ESFORCOS:
+            self.esforco.addItem(nomes_forca[e], e)
+        self.esforco.setCurrentIndex(nucleo.ESFORCOS.index(cfg.get("esforco", "auto")))
+        self.esforco.currentIndexChanged.connect(self.guardar)
+        topo.addWidget(self.esforco, 2, 1)
+        dica_forca = QLabel("Automática: “opa” vai em baixa, pedidos de código em alta.")
+        dica_forca.setObjectName("sub")
+        topo.addWidget(dica_forca, 2, 2, 1, 3)
         topo.setColumnStretch(1, 1)
         topo.setColumnStretch(3, 1)
         lay.addLayout(topo)
@@ -310,6 +324,8 @@ class PaginaChat(QWidget):
         cfg["modelo"] = self.modelo.currentText().strip()
         cfg[f"modelo_{novo}"] = cfg["modelo"]
         cfg["modo"] = self.modo.currentData()
+        if hasattr(self, "esforco"):
+            cfg["esforco"] = self.esforco.currentData()
         nucleo.salvar_config(cfg)
 
     def atualizar_modelos(self, escolher=None):
@@ -390,9 +406,15 @@ class PaginaChat(QWidget):
         self.atual = None
         self.botao_enviar.setEnabled(False)
         self.botao_parar.setEnabled(True)
-        self.status.setText("Claude Code pensando…")
+        # resolve a força: "auto" vira low/medium/high conforme a mensagem
+        cfg_envio = dict(self.janela.cfg)
+        escolhido = cfg_envio.get("esforco", "auto")
+        efetivo = nucleo.escolher_esforco(texto) if escolhido == "auto" else escolhido
+        cfg_envio["esforco_efetivo"] = efetivo
+        self.forca_txt = NOMES_FORCA[efetivo] + (" (auto)" if escolhido == "auto" else "")
+        self.status.setText(f"Claude Code pensando…  •  força: {self.forca_txt}")
 
-        self.trabalho = TrabalhoChat(texto, self.janela.cfg, self.sessao)
+        self.trabalho = TrabalhoChat(texto, cfg_envio, self.sessao)
         self.trabalho.evento.connect(self.ao_evento)
         self.trabalho.erro.connect(lambda m: (self.adicionar("erro", m), self.fim()))
         self.trabalho.finished.connect(self.fim)
@@ -414,7 +436,8 @@ class PaginaChat(QWidget):
 
         if tipo == "system" and ev.get("subtype") == "init":
             self.sessao = ev.get("session_id") or self.sessao
-            self.status.setText(f"Modelo: {ev.get('model', '?')}  •  sessão {str(self.sessao)[:8]}")
+            forca = f"  •  força: {self.forca_txt}" if getattr(self, "forca_txt", "") else ""
+            self.status.setText(f"Modelo: {ev.get('model', '?')}{forca}  •  sessão {str(self.sessao)[:8]}")
 
         elif tipo == "system" and ev.get("subtype") == "permission_denied":
             self.adicionar("erro", f"Permissão negada: {ev.get('tool_name', 'ferramenta')} "
@@ -467,7 +490,8 @@ class PaginaChat(QWidget):
                 if not any(t == "claude" and msg.strip() in b for t, b in self.blocos[-3:]):
                     self.adicionar("erro", msg)
                 self.dica_de_erro(msg)
-            self.status.setText(f"Pronto em {seg:.1f}s{extra}  •  sessão {str(self.sessao)[:8]}")
+            forca = f"  •  força: {self.forca_txt}" if getattr(self, "forca_txt", "") else ""
+            self.status.setText(f"Pronto em {seg:.1f}s{extra}{forca}  •  sessão {str(self.sessao)[:8]}")
 
         elif tipo == "painel_texto":
             self.adicionar("info", ev.get("texto", ""))
@@ -487,11 +511,17 @@ class PaginaChat(QWidget):
         if provedor == "anthropic" and ("unrecognized_model" in msg or "authenticate" in msg.lower()):
             self.adicionar("info", "💡 A Conexão está em “Conta Anthropic”. Se você usa o Ollama, "
                                    "troque para “Ollama (local)” e clique em “Nova conversa”.")
+        elif "effort" in msg.lower():
+            self.adicionar("info", "💡 Esse modelo não aceita esse nível de força. Troque “Força” para "
+                                   "Automática, Baixa, Média ou Alta.")
         elif provedor == "ollama" and ("not found" in msg.lower() or "unrecognized_model" in msg):
             self.adicionar("info", "💡 Esse modelo não está no Ollama. Escolha um da lista ou baixe com "
                                    "`ollama pull <modelo>`.")
         elif provedor == "ollama" and ("ECONNREFUSED" in msg or "connect" in msg.lower()):
             self.adicionar("info", "💡 Não consegui falar com o Ollama. Abra o app do Ollama e tente de novo.")
+
+
+NOMES_FORCA = {"low": "baixa", "medium": "média", "high": "alta", "xhigh": "muito alta", "max": "máxima"}
 
 
 def resumo_ferramenta(bloco):
