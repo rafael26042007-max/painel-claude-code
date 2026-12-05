@@ -64,9 +64,42 @@ def salvar_config(cfg):
         pass  # não conseguir salvar a config não pode travar o app
 
 
+def _path_atualizado():
+    """
+    Windows: monta o PATH lendo o registro AGORA (sistema + usuário), mais as pastas onde
+    o Claude Code e o uv costumam ficar. Assim, um programa instalado depois que o Painel
+    abriu (ex.: o uv, que traz o uvx dos MCPs) já é encontrado sem reabrir o app.
+    """
+    if not WINDOWS:
+        return None
+    import winreg
+    partes = []
+    for raiz, chave in ((winreg.HKEY_LOCAL_MACHINE, r"SYSTEM\CurrentControlSet\Control\Session Manager\Environment"),
+                        (winreg.HKEY_CURRENT_USER, "Environment")):
+        try:
+            with winreg.OpenKey(raiz, chave) as k:
+                valor, _ = winreg.QueryValueEx(k, "Path")
+            partes += os.path.expandvars(valor).split(";")
+        except OSError:
+            pass
+    partes += [str(Path.home() / ".local" / "bin"),
+               os.path.expandvars(r"%LOCALAPPDATA%\Microsoft\WinGet\Links")]
+    partes += os.environ.get("PATH", "").split(";")
+    vistos, final = set(), []
+    for p in partes:
+        p = p.strip()
+        if p and p.lower() not in vistos:
+            vistos.add(p.lower())
+            final.append(p)
+    return ";".join(final)
+
+
 def ambiente(cfg):
     """Variáveis de ambiente para rodar o `claude` (igual ao `ollama launch claude`)."""
     env = dict(os.environ)
+    novo_path = _path_atualizado()
+    if novo_path:
+        env["PATH"] = novo_path
     if cfg.get("provedor") == "ollama":
         env["ANTHROPIC_BASE_URL"] = cfg.get("ollama_url") or "http://localhost:11434"
         env["ANTHROPIC_AUTH_TOKEN"] = "ollama"

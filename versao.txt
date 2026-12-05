@@ -1,4 +1,2 @@
-1.6.1
-- Nova linha "Ferramentas" nos Ajustes: uma caixinha para cada MCP instalado (ex.: blender). Marcada, o Painel libera essas ferramentas sem pedir permissão e avisa o modelo que ele pode usá-las — ajuda muito os modelos locais (Ollama) a mexer no Blender em vez de mandar você copiar código.
-- Corrigido: o botão Atualizar às vezes dizia "já está na versão mais nova" por alguns minutos depois de uma atualização sair (cache do GitHub). Agora ele pergunta direto para a API do GitHub.
-- O botão "Ajustes" não estica mais a largura toda.
+1.6.2
+- Corrigido: MCPs (como o do Blender) davam "Connection closed" no Painel quando o uv/uvx era instalado com o app aberto. Agora o Painel relê o PATH do Windows antes de cada mensagem, então programas instalados depois já são encontrados sem reabrir o app.
