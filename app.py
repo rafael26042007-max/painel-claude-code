@@ -1,0 +1,1005 @@
+"""
+app.py — Painel Claude Code (app de desktop, sem navegador).
+
+Abre uma janela para:
+  • conversar com o Claude Code instalado no seu PC (inclusive via Ollama)
+  • ver, criar, editar e apagar skills
+  • instalar skills do GitHub, de arquivos .zip/.skill ou de modelos prontos
+  • gerar skills novas pedindo ao próprio Claude Code
+  • rodar comandos `claude plugin ...`
+
+Rodar:  py app.py   (Windows)   |   python3 app.py   (Linux)
+Precisa: pip install PySide6
+"""
+
+# ============================================================
+# 1. IMPORTS
+# ============================================================
+import subprocess
+import sys
+from pathlib import Path
+
+from PySide6.QtCore import Qt, QThread, QTimer, Signal, QUrl
+from PySide6.QtGui import QDesktopServices, QFont, QKeySequence, QShortcut
+from PySide6.QtWidgets import (
+    QApplication, QButtonGroup, QCheckBox, QComboBox, QDialog, QFileDialog, QFrame,
+    QGridLayout, QGroupBox, QHBoxLayout, QLabel, QLineEdit, QListWidget, QListWidgetItem,
+    QMainWindow, QMessageBox, QPlainTextEdit, QPushButton, QRadioButton, QStackedWidget,
+    QTextBrowser, QVBoxLayout, QWidget,
+)
+
+import atualizador
+import nucleo
+from modelos import MODELOS
+
+# ============================================================
+# 2. ESTILO (tema escuro, laranja do Claude)
+# ============================================================
+LARANJA = "#d97757"
+ESTILO = f"""
+* {{ font-family: 'Segoe UI', 'Ubuntu', 'Noto Sans', sans-serif; font-size: 10pt; color: #e8e6e3; }}
+QMainWindow, QDialog, QWidget#fundo {{ background: #141413; }}
+QFrame#barra {{ background: #1c1b1a; border-right: 1px solid #2c2b29; }}
+QListWidget#menu {{ background: transparent; border: none; outline: none; }}
+QListWidget#menu::item {{ padding: 10px 14px; border-radius: 8px; margin: 2px 8px; }}
+QListWidget#menu::item:selected {{ background: #2e2c2a; color: {LARANJA}; }}
+QListWidget#menu::item:hover {{ background: #262523; }}
+QLabel#titulo {{ font-size: 15pt; font-weight: 600; }}
+QLabel#sub {{ color: #9b978f; }}
+QLineEdit, QPlainTextEdit, QComboBox, QTextBrowser, QListWidget {{
+    background: #1f1e1d; border: 1px solid #34322f; border-radius: 8px; padding: 6px;
+    selection-background-color: {LARANJA};
+}}
+QLineEdit:focus, QPlainTextEdit:focus, QComboBox:focus {{ border-color: {LARANJA}; }}
+QComboBox QAbstractItemView {{ background: #1f1e1d; border: 1px solid #34322f; }}
+QPushButton {{ background: #2a2927; border: 1px solid #3a3835; border-radius: 8px; padding: 7px 14px; }}
+QPushButton:hover {{ background: #33312e; }}
+QPushButton:disabled {{ color: #6b6862; }}
+QPushButton#primario {{ background: {LARANJA}; border-color: {LARANJA}; color: #141413; font-weight: 600; }}
+QPushButton#primario:hover {{ background: #e5896b; }}
+QPushButton#perigo {{ color: #f08c7a; }}
+QGroupBox {{ border: 1px solid #2f2d2a; border-radius: 10px; margin-top: 14px; padding: 12px; }}
+QGroupBox::title {{ subcontrol-origin: margin; left: 12px; padding: 0 4px; color: {LARANJA}; font-weight: 600; }}
+QScrollBar:vertical {{ background: transparent; width: 10px; }}
+QScrollBar::handle:vertical {{ background: #3a3835; border-radius: 5px; min-height: 30px; }}
+QScrollBar::add-line, QScrollBar::sub-line {{ height: 0; }}
+"""
+MONO = QFont("Cascadia Mono, Consolas, DejaVu Sans Mono, monospace")
+MONO.setStyleHint(QFont.Monospace)
+
+
+# ============================================================
+# 3. TAREFAS EM SEGUNDO PLANO (para a janela não travar)
+# ============================================================
+class Tarefa(QThread):
+    """Roda uma função demorada fora da tela e avisa quando termina."""
+    ok = Signal(object)
+    erro = Signal(str)
+
+    def __init__(self, funcao, *args):
+        super().__init__()
+        self.funcao, self.args = funcao, args
+
+    def run(self):
+        try:
+            self.ok.emit(self.funcao(*self.args))
+        except Exception as e:  # noqa: BLE001
+            self.erro.emit(str(e))
+
+
+class TrabalhoChat(QThread):
+    """Lê os eventos do `claude -p` e manda cada um para a tela."""
+    evento = Signal(dict)
+    erro = Signal(str)
+
+    def __init__(self, prompt, cfg, sessao):
+        super().__init__()
+        self.prompt, self.cfg, self.sessao = prompt, dict(cfg), sessao
+        self.execucao = None
+
+    def run(self):
+        try:
+            self.execucao = nucleo.ExecucaoClaude(self.prompt, self.cfg, self.sessao)
+            for ev in self.execucao.eventos():
+                self.evento.emit(ev)
+        except Exception as e:  # noqa: BLE001
+            self.erro.emit(str(e))
+
+    def parar(self):
+        if self.execucao:
+            self.execucao.parar()
+
+
+def rodar(pai, funcao, *args, ok=None, erro=None):
+    """Atalho: roda 'funcao' em segundo plano e guarda a referência no 'pai'."""
+    t = Tarefa(funcao, *args)
+    if ok:
+        t.ok.connect(ok)
+    t.erro.connect(erro or (lambda msg: QMessageBox.warning(pai, "Erro", msg)))
+    pai._tarefas = [x for x in getattr(pai, "_tarefas", []) if x.isRunning()] + [t]
+    t.start()
+    return t
+
+
+def abrir_pasta(caminho):
+    Path(caminho).mkdir(parents=True, exist_ok=True)
+    QDesktopServices.openUrl(QUrl.fromLocalFile(str(caminho)))
+
+
+# ============================================================
+# 4. EDITOR DE SKILL (janela que abre por cima)
+# ============================================================
+class EditorSkill(QDialog):
+    def __init__(self, pai, cfg, nome="", conteudo="", editando=False):
+        super().__init__(pai)
+        self.cfg, self.editando = cfg, editando
+        self.setWindowTitle("Editar skill" if editando else "Nova skill")
+        self.resize(820, 640)
+        lay = QVBoxLayout(self)
+
+        linha = QHBoxLayout()
+        linha.addWidget(QLabel("Nome da pasta:"))
+        self.nome = QLineEdit(nome)
+        self.nome.setPlaceholderText("ex.: blender-bpy (minúsculas, números e hífen)")
+        self.nome.setReadOnly(editando)
+        linha.addWidget(self.nome, 1)
+        linha.addWidget(QLabel("Instalar em:"))
+        self.escopo = QComboBox()
+        self.escopo.addItems(["Pessoal (todas as pastas)", "Só no projeto atual"])
+        self.escopo.setEnabled(not editando)
+        linha.addWidget(self.escopo)
+        lay.addLayout(linha)
+
+        self.texto = QPlainTextEdit(conteudo)
+        self.texto.setFont(MONO)
+        lay.addWidget(self.texto, 1)
+
+        dica = QLabel("O 'description' no topo diz ao Claude QUANDO usar a skill. Capriche nele.")
+        dica.setObjectName("sub")
+        lay.addWidget(dica)
+
+        botoes = QHBoxLayout()
+        botoes.addStretch()
+        cancelar = QPushButton("Cancelar")
+        cancelar.clicked.connect(self.reject)
+        salvar = QPushButton("Salvar skill")
+        salvar.setObjectName("primario")
+        salvar.clicked.connect(self.salvar)
+        botoes.addWidget(cancelar)
+        botoes.addWidget(salvar)
+        lay.addLayout(botoes)
+
+    def definir_escopo(self, escopo):
+        self.escopo.setCurrentIndex(1 if escopo == "projeto" else 0)
+
+    def escopo_escolhido(self):
+        return "projeto" if self.escopo.currentIndex() == 1 else "pessoal"
+
+    def salvar(self):
+        try:
+            nome = self.nome.text().strip()
+            sobrescrever = self.editando
+            destino = nucleo.caminho_skill(self.escopo_escolhido(), self.cfg["cwd"], nome)
+            if destino.exists() and not sobrescrever:
+                r = QMessageBox.question(self, "Já existe", f"A skill '{nome}' já existe. Substituir?")
+                if r != QMessageBox.Yes:
+                    return
+                sobrescrever = True
+            nucleo.salvar_skill(self.escopo_escolhido(), self.cfg["cwd"], nome,
+                                self.texto.toPlainText(), sobrescrever)
+            self.accept()
+        except Exception as e:  # noqa: BLE001
+            QMessageBox.warning(self, "Não deu para salvar", str(e))
+
+
+# ============================================================
+# 5. PÁGINA: CHAT COM O CLAUDE CODE
+# ============================================================
+class PaginaChat(QWidget):
+    def __init__(self, janela):
+        super().__init__()
+        self.janela = janela
+        self.sessao = None
+        self.trabalho = None
+        self.blocos = []           # lista de (tipo, texto) mostrada na conversa
+        self.atual = None          # índice do bloco do Claude que está recebendo texto
+        self.recebeu_delta = False
+        self.sujo = False
+
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(18, 14, 18, 14)
+
+        # --- barra de configuração ---
+        topo = QGridLayout()
+        cfg = janela.cfg
+        topo.addWidget(QLabel("Pasta de trabalho"), 0, 0)
+        self.pasta = QLineEdit(cfg["cwd"])
+        self.pasta.editingFinished.connect(self.guardar)
+        topo.addWidget(self.pasta, 0, 1, 1, 3)
+        escolher = QPushButton("Escolher…")
+        escolher.clicked.connect(self.escolher_pasta)
+        topo.addWidget(escolher, 0, 4)
+
+        topo.addWidget(QLabel("Conexão"), 1, 0)
+        self.provedor = QComboBox()
+        self.provedor.addItem("Ollama (local)", "ollama")
+        self.provedor.addItem("Conta Anthropic", "anthropic")
+        self.provedor.setCurrentIndex(0 if cfg["provedor"] == "ollama" else 1)
+        self.provedor.currentIndexChanged.connect(self.guardar)
+        topo.addWidget(self.provedor, 1, 1)
+
+        self.modelo = QComboBox()
+        self.modelo.setEditable(True)
+        self.modelo.setMinimumWidth(200)
+        self.modelo.setEditText(cfg["modelo"])
+        self.modelo.lineEdit().setPlaceholderText("modelo (vazio = padrão)")
+        self.modelo.currentTextChanged.connect(lambda _: self.guardar())
+        topo.addWidget(self.modelo, 1, 2)
+
+        self.modo = QComboBox()
+        rotulos = {"default": "Pedir permissão (nega no -p)", "acceptEdits": "Aceitar edições",
+                   "auto": "Automático", "plan": "Só planejar", "dontAsk": "Nunca perguntar (nega)",
+                   "bypassPermissions": "Liberar tudo (cuidado!)"}
+        for m in nucleo.MODOS:
+            self.modo.addItem(rotulos[m], m)
+        self.modo.setCurrentIndex(nucleo.MODOS.index(cfg.get("modo", "auto")))
+        self.modo.currentIndexChanged.connect(self.guardar)
+        topo.addWidget(self.modo, 1, 3)
+
+        nova = QPushButton("Nova conversa")
+        nova.clicked.connect(self.nova_conversa)
+        topo.addWidget(nova, 1, 4)
+        topo.setColumnStretch(1, 1)
+        topo.setColumnStretch(3, 1)
+        lay.addLayout(topo)
+
+        # --- conversa ---
+        self.conversa = QTextBrowser()
+        self.conversa.setOpenExternalLinks(True)
+        lay.addWidget(self.conversa, 1)
+
+        # --- entrada ---
+        self.entrada = QPlainTextEdit()
+        self.entrada.setPlaceholderText("Mensagem para o Claude Code…  (Ctrl+Enter envia)")
+        self.entrada.setFixedHeight(90)
+        lay.addWidget(self.entrada)
+        QShortcut(QKeySequence("Ctrl+Return"), self.entrada, activated=self.enviar)
+
+        baixo = QHBoxLayout()
+        self.status = QLabel("Pronto.")
+        self.status.setObjectName("sub")
+        baixo.addWidget(self.status, 1)
+        self.botao_parar = QPushButton("Parar")
+        self.botao_parar.setObjectName("perigo")
+        self.botao_parar.setEnabled(False)
+        self.botao_parar.clicked.connect(self.parar)
+        self.botao_enviar = QPushButton("Enviar")
+        self.botao_enviar.setObjectName("primario")
+        self.botao_enviar.clicked.connect(self.enviar)
+        baixo.addWidget(self.botao_parar)
+        baixo.addWidget(self.botao_enviar)
+        lay.addLayout(baixo)
+
+        # redesenha a conversa no máximo a cada 80 ms (streaming fica leve)
+        self.relogio = QTimer(self)
+        self.relogio.timeout.connect(self.redesenhar)
+        self.relogio.start(80)
+
+        self.atualizar_modelos()
+        self.adicionar("info", "Dica: digite `/nome-da-skill` no começo da mensagem para chamar uma skill direto.")
+
+    # ---------- configuração ----------
+    def escolher_pasta(self):
+        d = QFileDialog.getExistingDirectory(self, "Pasta de trabalho", self.pasta.text())
+        if d:
+            self.pasta.setText(d)
+            self.guardar()
+
+    def guardar(self):
+        cfg = self.janela.cfg
+        cfg["cwd"] = self.pasta.text().strip()
+        mudou_provedor = cfg.get("provedor") != self.provedor.currentData()
+        cfg["provedor"] = self.provedor.currentData()
+        if mudou_provedor:
+            self.sessao = None  # sessão de um provedor não continua no outro
+            self.atualizar_modelos()
+        cfg["modelo"] = self.modelo.currentText().strip()
+        cfg["modo"] = self.modo.currentData()
+        nucleo.salvar_config(cfg)
+
+    def atualizar_modelos(self):
+        if self.janela.cfg["provedor"] != "ollama":
+            return
+
+        def preencher(lista):
+            atual = self.modelo.currentText()
+            self.modelo.blockSignals(True)
+            self.modelo.clear()
+            self.modelo.addItems(lista)
+            self.modelo.setEditText(atual)
+            self.modelo.blockSignals(False)
+        rodar(self, nucleo.modelos_ollama, self.janela.cfg["ollama_url"], ok=preencher, erro=lambda _: None)
+
+    def nova_conversa(self):
+        if self.trabalho and self.trabalho.isRunning():
+            return
+        self.sessao = None
+        self.blocos.clear()
+        self.atual = None
+        self.sujo = True
+        self.status.setText("Nova conversa.")
+
+    # ---------- desenhar a conversa ----------
+    def adicionar(self, tipo, texto):
+        self.blocos.append([tipo, texto])
+        self.sujo = True
+        return len(self.blocos) - 1
+
+    def redesenhar(self):
+        if not self.sujo:
+            return
+        self.sujo = False
+        barra = self.conversa.verticalScrollBar()
+        no_fim = barra.value() >= barra.maximum() - 30
+        partes = []
+        for tipo, texto in self.blocos:
+            if tipo == "voce":
+                partes.append(f"#### 🧑 Você\n\n{texto}")
+            elif tipo == "claude":
+                partes.append(f"#### ✳ Claude\n\n{texto or '…'}")
+            elif tipo == "ferramenta":
+                partes.append(f"> 🔧 {texto}")
+            elif tipo == "resultado":
+                partes.append(f"> ↳ {texto}")
+            elif tipo == "erro":
+                partes.append(f"**⚠ {texto}**")
+            else:
+                partes.append(f"*{texto}*")
+        self.conversa.setMarkdown("\n\n".join(partes))
+        if no_fim:
+            barra.setValue(barra.maximum())
+
+    # ---------- enviar / parar ----------
+    def enviar(self):
+        texto = self.entrada.toPlainText().strip()
+        if not texto or (self.trabalho and self.trabalho.isRunning()):
+            return
+        self.guardar()
+        self.entrada.clear()
+        self.adicionar("voce", texto)
+        self.atual = None
+        self.botao_enviar.setEnabled(False)
+        self.botao_parar.setEnabled(True)
+        self.status.setText("Claude Code pensando…")
+
+        self.trabalho = TrabalhoChat(texto, self.janela.cfg, self.sessao)
+        self.trabalho.evento.connect(self.ao_evento)
+        self.trabalho.erro.connect(lambda m: (self.adicionar("erro", m), self.fim()))
+        self.trabalho.finished.connect(self.fim)
+        self.trabalho.start()
+
+    def parar(self):
+        if self.trabalho:
+            self.status.setText("Parando…")
+            self.trabalho.parar()
+
+    def fim(self):
+        self.botao_enviar.setEnabled(True)
+        self.botao_parar.setEnabled(False)
+
+    # ---------- interpretar os eventos do stream-json ----------
+    def ao_evento(self, ev):
+        tipo = ev.get("type")
+        principal = ev.get("parent_tool_use_id") is None  # ignora texto de subagentes
+
+        if tipo == "system" and ev.get("subtype") == "init":
+            self.sessao = ev.get("session_id") or self.sessao
+            self.status.setText(f"Modelo: {ev.get('model', '?')}  •  sessão {str(self.sessao)[:8]}")
+
+        elif tipo == "system" and ev.get("subtype") == "permission_denied":
+            self.adicionar("erro", f"Permissão negada: {ev.get('tool_name', 'ferramenta')} "
+                                   "(troque o modo de permissão se quiser liberar)")
+
+        elif tipo == "stream_event" and principal:
+            e = ev.get("event", {})
+            if e.get("type") == "message_start":
+                self.atual = self.adicionar("claude", "")
+                self.recebeu_delta = False
+            elif e.get("type") == "content_block_delta" and e.get("delta", {}).get("type") == "text_delta":
+                if self.atual is None:
+                    self.atual = self.adicionar("claude", "")
+                self.blocos[self.atual][1] += e["delta"].get("text", "")
+                self.recebeu_delta = True
+                self.sujo = True
+
+        elif tipo == "assistant":
+            for bloco in ev.get("message", {}).get("content", []):
+                if bloco.get("type") == "text" and principal and not self.recebeu_delta:
+                    if self.atual is None or self.blocos[self.atual][1]:
+                        self.atual = self.adicionar("claude", "")
+                    self.blocos[self.atual][1] = bloco.get("text", "")
+                    self.sujo = True
+                elif bloco.get("type") == "tool_use":
+                    self.adicionar("ferramenta", resumo_ferramenta(bloco))
+            self.recebeu_delta = False
+            # remove bloco vazio deixado por message_start sem texto
+            if self.atual is not None and not self.blocos[self.atual][1]:
+                self.blocos.pop(self.atual)
+                self.atual = None
+                self.sujo = True
+
+        elif tipo == "user":
+            conteudo = ev.get("message", {}).get("content", [])
+            if isinstance(conteudo, list):
+                for bloco in conteudo:
+                    if bloco.get("type") == "tool_result":
+                        self.adicionar("resultado", resumo_resultado(bloco))
+            self.atual = None
+
+        elif tipo == "result":
+            self.sessao = ev.get("session_id") or self.sessao
+            seg = (ev.get("duration_ms") or 0) / 1000
+            custo = ev.get("total_cost_usd")
+            extra = f" • US$ {custo:.4f}" if custo and self.janela.cfg["provedor"] == "anthropic" else ""
+            if ev.get("is_error"):
+                msg = str(ev.get("result") or ev.get("subtype"))
+                # não repete o erro se ele já apareceu como texto do Claude
+                if not any(t == "claude" and msg.strip() in b for t, b in self.blocos[-3:]):
+                    self.adicionar("erro", msg)
+                self.dica_de_erro(msg)
+            self.status.setText(f"Pronto em {seg:.1f}s{extra}  •  sessão {str(self.sessao)[:8]}")
+
+        elif tipo == "painel_texto":
+            self.adicionar("info", ev.get("texto", ""))
+
+        elif tipo == "painel_fim":
+            if ev.get("codigo") not in (0, None):
+                msg = ev.get("stderr") or f"O Claude Code saiu com código {ev.get('codigo')}."
+                if self.janela.cfg["provedor"] == "ollama" and "ECONNREFUSED" in msg:
+                    msg += "\n\nO Ollama está aberto?"
+                if not any(msg.strip()[:80] in b for _, b in self.blocos[-4:]):
+                    self.adicionar("erro", msg)
+                self.dica_de_erro(msg)
+
+    def dica_de_erro(self, msg):
+        """Explica em português os erros mais comuns de configuração."""
+        provedor = self.janela.cfg["provedor"]
+        if provedor == "anthropic" and ("unrecognized_model" in msg or "authenticate" in msg.lower()):
+            self.adicionar("info", "💡 A Conexão está em “Conta Anthropic”. Se você usa o Ollama, "
+                                   "troque para “Ollama (local)” e clique em “Nova conversa”.")
+        elif provedor == "ollama" and ("not found" in msg.lower() or "unrecognized_model" in msg):
+            self.adicionar("info", "💡 Esse modelo não está no Ollama. Escolha um da lista ou baixe com "
+                                   "`ollama pull <modelo>`.")
+        elif provedor == "ollama" and ("ECONNREFUSED" in msg or "connect" in msg.lower()):
+            self.adicionar("info", "💡 Não consegui falar com o Ollama. Abra o app do Ollama e tente de novo.")
+
+
+def resumo_ferramenta(bloco):
+    nome = bloco.get("name", "?")
+    ent = bloco.get("input", {}) or {}
+    for chave in ("file_path", "command", "pattern", "url", "skill", "description", "path", "query"):
+        if ent.get(chave):
+            valor = str(ent[chave]).replace("\n", " ")[:160]
+            return f"**{nome}** `{valor}`"
+    return f"**{nome}**"
+
+
+def resumo_resultado(bloco):
+    c = bloco.get("content")
+    if isinstance(c, list):
+        c = " ".join(x.get("text", "") for x in c if isinstance(x, dict))
+    texto = str(c or "").replace("\n", " ").strip()
+    texto = (texto[:220] + "…") if len(texto) > 220 else texto
+    return ("❌ " if bloco.get("is_error") else "") + (texto or "(ok)")
+
+
+# ============================================================
+# 6. PÁGINA: SKILLS INSTALADAS
+# ============================================================
+class PaginaSkills(QWidget):
+    def __init__(self, janela):
+        super().__init__()
+        self.janela = janela
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(18, 14, 18, 14)
+
+        t = QLabel("Skills instaladas")
+        t.setObjectName("titulo")
+        lay.addWidget(t)
+
+        linha = QHBoxLayout()
+        self.r_pessoal = QRadioButton("Pessoais (valem em qualquer pasta)")
+        self.r_projeto = QRadioButton("Do projeto (pasta de trabalho)")
+        self.r_pessoal.setChecked(True)
+        grupo = QButtonGroup(self)
+        grupo.addButton(self.r_pessoal)
+        grupo.addButton(self.r_projeto)
+        self.r_pessoal.toggled.connect(self.atualizar)
+        linha.addWidget(self.r_pessoal)
+        linha.addWidget(self.r_projeto)
+        linha.addStretch()
+        lay.addLayout(linha)
+
+        self.caminho = QLabel()
+        self.caminho.setObjectName("sub")
+        self.caminho.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        lay.addWidget(self.caminho)
+
+        self.lista = QListWidget()
+        self.lista.setWordWrap(True)
+        self.lista.itemDoubleClicked.connect(lambda _: self.editar())
+        lay.addWidget(self.lista, 1)
+
+        botoes = QHBoxLayout()
+        for rotulo, func, nome_obj in [("Nova skill", self.nova, "primario"), ("Editar", self.editar, ""),
+                                       ("Apagar", self.apagar, "perigo"), ("Abrir pasta", self.abrir, ""),
+                                       ("Atualizar", self.atualizar, "")]:
+            b = QPushButton(rotulo)
+            if nome_obj:
+                b.setObjectName(nome_obj)
+            b.clicked.connect(func)
+            botoes.addWidget(b)
+        botoes.addStretch()
+        lay.addLayout(botoes)
+
+        aviso = QLabel("Skills novas valem na próxima mensagem. Numa sessão aberta no terminal, use /reload-skills.")
+        aviso.setObjectName("sub")
+        lay.addWidget(aviso)
+
+    def escopo(self):
+        return "projeto" if self.r_projeto.isChecked() else "pessoal"
+
+    def atualizar(self):
+        self.lista.clear()
+        try:
+            skills, pasta = nucleo.listar_skills(self.escopo(), self.janela.cfg["cwd"])
+        except Exception as e:  # noqa: BLE001
+            self.caminho.setText(str(e))
+            return
+        self.pasta_atual = pasta
+        self.caminho.setText(f"📁 {pasta}   —   {len(skills)} skill(s)")
+        for s in skills:
+            desc = s["descricao"] or "(sem description)"
+            item = QListWidgetItem(f"{s['nome']}\n{desc}\n{s['arquivos']} arquivo(s)")
+            item.setData(Qt.UserRole, s["pasta"])
+            self.lista.addItem(item)
+        if not skills:
+            self.lista.addItem("Nenhuma skill aqui ainda. Vá em “Instalar” ou clique em “Nova skill”.")
+
+    def selecionada(self):
+        item = self.lista.currentItem()
+        nome = item.data(Qt.UserRole) if item else None
+        if not nome:
+            QMessageBox.information(self, "Skills", "Selecione uma skill na lista.")
+        return nome
+
+    def nova(self):
+        modelo = ("---\nname: minha-skill\ndescription: Use quando o usuário pedir ...\n---\n\n"
+                  "# Minha skill\n\n## Passo a passo\n1. \n")
+        dlg = EditorSkill(self, self.janela.cfg, "minha-skill", modelo)
+        dlg.definir_escopo(self.escopo())
+        if dlg.exec():
+            self.atualizar()
+
+    def editar(self):
+        nome = self.selecionada()
+        if not nome:
+            return
+        try:
+            conteudo = nucleo.ler_skill(self.escopo(), self.janela.cfg["cwd"], nome)
+        except Exception as e:  # noqa: BLE001
+            return QMessageBox.warning(self, "Erro", str(e))
+        dlg = EditorSkill(self, self.janela.cfg, nome, conteudo, editando=True)
+        dlg.definir_escopo(self.escopo())
+        if dlg.exec():
+            self.atualizar()
+
+    def apagar(self):
+        nome = self.selecionada()
+        if not nome:
+            return
+        r = QMessageBox.question(self, "Apagar skill", f"Apagar a skill '{nome}' e todos os arquivos dela?")
+        if r == QMessageBox.Yes:
+            try:
+                nucleo.apagar_skill(self.escopo(), self.janela.cfg["cwd"], nome)
+            except Exception as e:  # noqa: BLE001
+                QMessageBox.warning(self, "Erro", str(e))
+            self.atualizar()
+
+    def abrir(self):
+        try:
+            abrir_pasta(nucleo.pasta_skills(self.escopo(), self.janela.cfg["cwd"]))
+        except Exception as e:  # noqa: BLE001
+            QMessageBox.warning(self, "Erro", str(e))
+
+
+# ============================================================
+# 7. PÁGINA: INSTALAR SKILLS
+# ============================================================
+class PaginaInstalar(QWidget):
+    def __init__(self, janela):
+        super().__init__()
+        self.janela = janela
+        self.varredura = None
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(18, 14, 18, 14)
+
+        t = QLabel("Instalar skills")
+        t.setObjectName("titulo")
+        lay.addWidget(t)
+
+        destino = QHBoxLayout()
+        destino.addWidget(QLabel("Instalar em:"))
+        self.escopo = QComboBox()
+        self.escopo.addItems(["Pessoal (todas as pastas)", "Só no projeto atual"])
+        destino.addWidget(self.escopo)
+        self.sobrescrever = QCheckBox("Substituir se já existir")
+        destino.addWidget(self.sobrescrever)
+        destino.addStretch()
+        lay.addLayout(destino)
+
+        # --- modelos prontos ---
+        g1 = QGroupBox("Modelos prontos (abre no editor antes de salvar)")
+        grade = QGridLayout(g1)
+        for i, m in enumerate(MODELOS):
+            b = QPushButton(f"{m['titulo']}\n[{m['categoria']}]")
+            b.setMinimumHeight(52)
+            b.clicked.connect(lambda _=False, m=m: self.abrir_modelo(m["nome"], m["conteudo"]))
+            grade.addWidget(b, i // 3, i % 3)
+        lay.addWidget(g1)
+
+        # --- gerar com o Claude ---
+        g2 = QGroupBox("Criar skill nova com o Claude Code")
+        l2 = QHBoxLayout(g2)
+        self.pedido = QLineEdit()
+        self.pedido.setPlaceholderText("ex.: skill para modelar motores no Blender em escala real, com peças separadas por coleção")
+        l2.addWidget(self.pedido, 1)
+        self.botao_gerar = QPushButton("Gerar")
+        self.botao_gerar.setObjectName("primario")
+        self.botao_gerar.clicked.connect(self.gerar)
+        l2.addWidget(self.botao_gerar)
+        lay.addWidget(g2)
+
+        # --- GitHub ---
+        g3 = QGroupBox("Do GitHub (repositório ou pasta de uma skill)")
+        l3 = QVBoxLayout(g3)
+        linha = QHBoxLayout()
+        self.url = QLineEdit()
+        self.url.setPlaceholderText("https://github.com/dono/repo   ou   …/tree/main/skills/nome-da-skill")
+        linha.addWidget(self.url, 1)
+        exemplo = QPushButton("Exemplo: anthropics/skills")
+        exemplo.clicked.connect(lambda: self.url.setText("https://github.com/anthropics/skills"))
+        linha.addWidget(exemplo)
+        self.botao_procurar = QPushButton("Procurar skills")
+        self.botao_procurar.clicked.connect(self.procurar)
+        linha.addWidget(self.botao_procurar)
+        l3.addLayout(linha)
+        self.achadas = QListWidget()
+        self.achadas.setMinimumHeight(140)
+        l3.addWidget(self.achadas)
+        linha2 = QHBoxLayout()
+        marcar = QPushButton("Marcar todas")
+        marcar.clicked.connect(lambda: self.marcar_todas(True))
+        linha2.addWidget(marcar)
+        linha2.addStretch()
+        self.botao_instalar_gh = QPushButton("Instalar marcadas")
+        self.botao_instalar_gh.setObjectName("primario")
+        self.botao_instalar_gh.clicked.connect(self.instalar_github)
+        linha2.addWidget(self.botao_instalar_gh)
+        l3.addLayout(linha2)
+        lay.addWidget(g3, 1)
+
+        # --- arquivo ---
+        g4 = QGroupBox("De um arquivo .zip ou .skill")
+        l4 = QHBoxLayout(g4)
+        l4.addWidget(QLabel("Pacotes de skill baixados (como os que o Claude manda) entram aqui."))
+        l4.addStretch()
+        b = QPushButton("Escolher arquivo…")
+        b.clicked.connect(self.instalar_arquivo)
+        l4.addWidget(b)
+        lay.addWidget(g4)
+
+        self.status = QLabel("")
+        self.status.setObjectName("sub")
+        lay.addWidget(self.status)
+
+    def escopo_escolhido(self):
+        return "projeto" if self.escopo.currentIndex() == 1 else "pessoal"
+
+    def depois_de_instalar(self, nomes):
+        self.status.setText(f"✅ Instalada(s): {', '.join(nomes)}")
+        self.janela.pag_skills.atualizar()
+
+    # ---------- modelos e geração ----------
+    def abrir_modelo(self, nome, conteudo):
+        dlg = EditorSkill(self, self.janela.cfg, nome, conteudo)
+        dlg.definir_escopo(self.escopo_escolhido())
+        if dlg.exec():
+            self.depois_de_instalar([dlg.nome.text()])
+
+    def gerar(self):
+        pedido = self.pedido.text().strip()
+        if not pedido:
+            return
+        self.botao_gerar.setEnabled(False)
+        self.status.setText("O Claude Code está escrevendo a skill… (modelos locais podem demorar)")
+
+        def pronto(res):
+            self.botao_gerar.setEnabled(True)
+            self.status.setText("Rascunho pronto — revise e salve.")
+            conteudo, nome = res
+            self.abrir_modelo(nome, conteudo)
+
+        def falhou(msg):
+            self.botao_gerar.setEnabled(True)
+            self.status.setText("")
+            QMessageBox.warning(self, "Não deu para gerar", msg)
+        rodar(self, nucleo.gerar_skill, pedido, dict(self.janela.cfg), ok=pronto, erro=falhou)
+
+    # ---------- GitHub ----------
+    def procurar(self):
+        url = self.url.text().strip()
+        if not url:
+            return
+        if self.varredura:
+            self.varredura.limpar()
+            self.varredura = None
+        self.achadas.clear()
+        self.botao_procurar.setEnabled(False)
+        self.status.setText("Baixando o repositório…")
+
+        def pronto(v):
+            self.botao_procurar.setEnabled(True)
+            self.varredura = v
+            for s in v.skills:
+                item = QListWidgetItem(f"{s['nome']}  —  {s['descricao'][:140] or '(sem description)'}")
+                item.setFlags(item.flags() | Qt.ItemIsUserCheckable)
+                item.setCheckState(Qt.Checked if len(v.skills) == 1 else Qt.Unchecked)
+                item.setData(Qt.UserRole, s["id"])
+                self.achadas.addItem(item)
+            self.status.setText(f"{len(v.skills)} skill(s) encontrada(s). Marque as que quer instalar.")
+
+        def falhou(msg):
+            self.botao_procurar.setEnabled(True)
+            self.status.setText("")
+            QMessageBox.warning(self, "GitHub", msg)
+        rodar(self, nucleo.VarreduraGitHub, url, ok=pronto, erro=falhou)
+
+    def marcar_todas(self, marcar):
+        for i in range(self.achadas.count()):
+            self.achadas.item(i).setCheckState(Qt.Checked if marcar else Qt.Unchecked)
+
+    def instalar_github(self):
+        if not self.varredura:
+            return
+        ids = [self.achadas.item(i).data(Qt.UserRole) for i in range(self.achadas.count())
+               if self.achadas.item(i).checkState() == Qt.Checked]
+        if not ids:
+            return QMessageBox.information(self, "GitHub", "Marque pelo menos uma skill.")
+        try:
+            nomes = self.varredura.instalar(ids, self.escopo_escolhido(), self.janela.cfg["cwd"],
+                                            self.sobrescrever.isChecked())
+            self.depois_de_instalar(nomes)
+        except FileExistsError as e:
+            QMessageBox.warning(self, "Já existe", f"{e}\nMarque “Substituir se já existir” para trocar.")
+        except Exception as e:  # noqa: BLE001
+            QMessageBox.warning(self, "Erro", str(e))
+
+    # ---------- arquivo ----------
+    def instalar_arquivo(self):
+        arq, _ = QFileDialog.getOpenFileName(self, "Pacote de skill", str(Path.home()),
+                                             "Skills (*.zip *.skill);;Todos (*)")
+        if not arq:
+            return
+        try:
+            nomes = nucleo.instalar_arquivo(arq, self.escopo_escolhido(), self.janela.cfg["cwd"],
+                                            self.sobrescrever.isChecked())
+            self.depois_de_instalar(nomes)
+        except FileExistsError as e:
+            QMessageBox.warning(self, "Já existe", f"{e}\nMarque “Substituir se já existir” para trocar.")
+        except Exception as e:  # noqa: BLE001
+            QMessageBox.warning(self, "Erro", str(e))
+
+
+# ============================================================
+# 8. PÁGINA: PLUGINS
+# ============================================================
+class PaginaPlugins(QWidget):
+    def __init__(self, janela):
+        super().__init__()
+        self.janela = janela
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(18, 14, 18, 14)
+        t = QLabel("Plugins e marketplaces")
+        t.setObjectName("titulo")
+        lay.addWidget(t)
+        sub = QLabel("Plugins podem trazer várias skills juntas. Aqui você roda `claude plugin …` sem abrir o terminal.")
+        sub.setObjectName("sub")
+        sub.setWordWrap(True)
+        lay.addWidget(sub)
+
+        linha = QHBoxLayout()
+        linha.addWidget(QLabel("claude plugin"))
+        self.args = QLineEdit()
+        self.args.setPlaceholderText("ex.: marketplace add anthropics/skills")
+        self.args.returnPressed.connect(self.executar)
+        linha.addWidget(self.args, 1)
+        self.botao = QPushButton("Executar")
+        self.botao.setObjectName("primario")
+        self.botao.clicked.connect(self.executar)
+        linha.addWidget(self.botao)
+        lay.addLayout(linha)
+
+        rapidos = QHBoxLayout()
+        for rotulo, comando in [("Ajuda", "--help"),
+                                ("Adicionar marketplace anthropics/skills", "marketplace add anthropics/skills"),
+                                ("Listar marketplaces", "marketplace list")]:
+            b = QPushButton(rotulo)
+            b.clicked.connect(lambda _=False, c=comando: (self.args.setText(c), self.executar()))
+            rapidos.addWidget(b)
+        rapidos.addStretch()
+        lay.addLayout(rapidos)
+
+        self.saida = QPlainTextEdit()
+        self.saida.setReadOnly(True)
+        self.saida.setFont(MONO)
+        lay.addWidget(self.saida, 1)
+
+    def executar(self):
+        args = self.args.text().split()
+        if not args:
+            return
+        self.botao.setEnabled(False)
+        self.saida.appendPlainText(f"$ claude plugin {' '.join(args)}")
+
+        def pronto(res):
+            codigo, texto = res
+            self.saida.appendPlainText(texto + f"\n[saiu com código {codigo}]\n")
+            self.botao.setEnabled(True)
+
+        def falhou(msg):
+            self.saida.appendPlainText(f"erro: {msg}\n")
+            self.botao.setEnabled(True)
+        rodar(self, nucleo.rodar_plugin, args, dict(self.janela.cfg), ok=pronto, erro=falhou)
+
+
+# ============================================================
+# 9. JANELA PRINCIPAL
+# ============================================================
+class JanelaPrincipal(QMainWindow):
+    def __init__(self):
+        super().__init__()
+        self.cfg = nucleo.carregar_config()
+        if not Path(self.cfg["cwd"]).is_dir():
+            self.cfg["cwd"] = str(Path.home())
+        self.setWindowTitle("Painel Claude Code")
+        self.resize(1180, 780)
+
+        fundo = QWidget()
+        fundo.setObjectName("fundo")
+        self.setCentralWidget(fundo)
+        lay = QHBoxLayout(fundo)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setSpacing(0)
+
+        # --- barra lateral ---
+        barra = QFrame()
+        barra.setObjectName("barra")
+        barra.setFixedWidth(210)
+        lb = QVBoxLayout(barra)
+        lb.setContentsMargins(0, 18, 0, 12)
+        logo = QLabel(f"<span style='color:{LARANJA};font-size:18pt'>✳</span> "
+                      "<b style='font-size:12pt'>Claude Code</b>")
+        logo.setContentsMargins(18, 0, 0, 12)
+        lb.addWidget(logo)
+        self.menu = QListWidget()
+        self.menu.setObjectName("menu")
+        for nome in ["💬  Chat", "🧩  Skills", "⬇  Instalar", "🔌  Plugins"]:
+            self.menu.addItem(nome)
+        lb.addWidget(self.menu, 1)
+        self.botao_update = QPushButton(f"🔄  Atualizar (v{atualizador.versao_local()})")
+        self.botao_update.clicked.connect(lambda: self.procurar_atualizacao(manual=True))
+        lb.addWidget(self.botao_update)
+        lb.addSpacing(8)
+        self.info = QLabel("Procurando o Claude Code…")
+        self.info.setObjectName("sub")
+        self.info.setWordWrap(True)
+        self.info.setContentsMargins(14, 0, 10, 0)
+        lb.addWidget(self.info)
+        lay.addWidget(barra)
+
+        # --- páginas ---
+        self.paginas = QStackedWidget()
+        self.pag_chat = PaginaChat(self)
+        self.pag_skills = PaginaSkills(self)
+        self.pag_instalar = PaginaInstalar(self)
+        self.pag_plugins = PaginaPlugins(self)
+        for p in (self.pag_chat, self.pag_skills, self.pag_instalar, self.pag_plugins):
+            self.paginas.addWidget(p)
+        lay.addWidget(self.paginas, 1)
+
+        self.menu.currentRowChanged.connect(self.trocar_pagina)
+        self.menu.setCurrentRow(0)
+        self.pag_skills.atualizar()
+        rodar(self, self.checar_claude, ok=self.info.setText, erro=self.info.setText)
+
+        # mostra as novidades uma vez, logo depois de uma atualização
+        novidades = self.cfg.pop("novidades", None)
+        if novidades:
+            nucleo.salvar_config(self.cfg)
+            self.pag_chat.adicionar("info", f"✨ Atualizado para a versão {novidades[0]}!\n\n{novidades[1]}")
+        if self.cfg.get("auto_atualizar", True):
+            QTimer.singleShot(1500, self.procurar_atualizacao)
+
+    # ---------- atualização automática ----------
+    def procurar_atualizacao(self, manual=False):
+        self.botao_update.setEnabled(False)
+        self.botao_update.setText("🔄  Procurando…")
+
+        def resultado(achou):
+            if not achou:
+                self.botao_update.setEnabled(True)
+                self.botao_update.setText(f"🔄  Atualizar (v{atualizador.versao_local()})")
+                if manual:
+                    QMessageBox.information(self, "Atualização", "Você já está na versão mais nova.")
+                return
+            versao, notas = achou
+            if self.pag_chat.trabalho and self.pag_chat.trabalho.isRunning():
+                # não interrompe uma resposta: tenta de novo em 1 minuto
+                self.botao_update.setText(f"⬇  v{versao} disponível")
+                self.botao_update.setEnabled(True)
+                return QTimer.singleShot(60000, self.procurar_atualizacao)
+            self.botao_update.setText(f"⬇  Instalando v{versao}…")
+            rodar(self, atualizador.aplicar,
+                  ok=lambda _: self.reiniciar(versao, notas), erro=falhou)
+
+        def falhou(msg):
+            self.botao_update.setEnabled(True)
+            self.botao_update.setText(f"🔄  Atualizar (v{atualizador.versao_local()})")
+            if manual:
+                QMessageBox.warning(self, "Atualização", f"Não deu para atualizar agora:\n{msg}")
+        rodar(self, atualizador.verificar, ok=resultado, erro=falhou)
+
+    def reiniciar(self, versao, notas):
+        """Abre o app de novo (já com os arquivos novos) e fecha este."""
+        self.cfg["novidades"] = [versao, notas]
+        nucleo.salvar_config(self.cfg)
+        subprocess.Popen([sys.executable, str(Path(__file__).resolve())], cwd=str(Path(__file__).resolve().parent))
+        QApplication.quit()
+
+    @staticmethod
+    def checar_claude():
+        exe = nucleo.achar_claude()
+        if not exe:
+            return "⚠ Comando 'claude' não encontrado.\nInstale o Claude Code e reabra."
+        return f"✔ {nucleo.versao_claude(exe)}\n{exe}"
+
+    def trocar_pagina(self, i):
+        self.paginas.setCurrentIndex(i)
+        if i == 1:
+            self.pag_skills.atualizar()
+
+    def closeEvent(self, ev):
+        t = self.pag_chat.trabalho
+        if t and t.isRunning():
+            t.parar()
+            t.wait(6000)
+        if self.pag_instalar.varredura:
+            self.pag_instalar.varredura.limpar()
+        super().closeEvent(ev)
+
+
+# ============================================================
+# 10. INÍCIO
+# ============================================================
+def main():
+    app = QApplication(sys.argv)
+    app.setApplicationName("Painel Claude Code")
+    app.setStyleSheet(ESTILO)
+    janela = JanelaPrincipal()
+    janela.show()
+    sys.exit(app.exec())
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,478 @@
+"""
+nucleo.py — a parte "sem tela" do Painel Claude Code.
+
+Aqui fica tudo que conversa com o Claude Code instalado no computador
+e que mexe nas pastas de skills. A janela (app.py) só chama estas funções.
+Só usa a biblioteca padrão do Python.
+"""
+
+# ============================================================
+# 1. IMPORTS E CONSTANTES
+# ============================================================
+import io
+import json
+import os
+import re
+import shutil
+import signal
+import subprocess
+import tempfile
+import urllib.parse
+import urllib.request
+import zipfile
+from pathlib import Path
+
+SKILLS_PESSOAIS = Path.home() / ".claude" / "skills"
+NOME_OK = re.compile(r"^[a-z0-9][a-z0-9-]{0,63}$")
+SESSAO_OK = re.compile(r"^[A-Za-z0-9-]{1,100}$")
+MODELO_OK = re.compile(r"^[A-Za-z0-9.:/_\-\[\]]{1,80}$")   # aceita "gemma4:26b"
+MODOS = ["default", "acceptEdits", "auto", "plan", "dontAsk", "bypassPermissions"]
+LIMITE_DOWNLOAD = 200 * 1024 * 1024
+WINDOWS = os.name == "nt"
+ARQ_CONFIG = Path.home() / ".painel-claude-code.json"
+
+# Configuração da conexão. "ollama" faz o mesmo que o `ollama launch claude`.
+CONFIG_PADRAO = {
+    "provedor": "ollama",                       # "ollama" ou "anthropic"
+    "ollama_url": "http://localhost:11434",
+    "modelo": "gemma4:26b",
+    "cwd": str(Path.home()),
+    "modo": "auto",
+    "auto_atualizar": True,                     # confere atualização ao abrir
+}
+
+
+# ============================================================
+# 1b. CONFIGURAÇÃO E VARIÁVEIS DE AMBIENTE
+# ============================================================
+def carregar_config():
+    cfg = dict(CONFIG_PADRAO)
+    try:
+        cfg.update(json.loads(ARQ_CONFIG.read_text(encoding="utf-8")))
+    except Exception:  # noqa: BLE001
+        pass
+    return cfg
+
+
+def salvar_config(cfg):
+    try:
+        ARQ_CONFIG.write_text(json.dumps(cfg, indent=2, ensure_ascii=False), encoding="utf-8")
+    except OSError:
+        pass  # não conseguir salvar a config não pode travar o app
+
+
+def ambiente(cfg):
+    """Variáveis de ambiente para rodar o `claude` (igual ao `ollama launch claude`)."""
+    env = dict(os.environ)
+    if cfg.get("provedor") == "ollama":
+        env["ANTHROPIC_BASE_URL"] = cfg.get("ollama_url") or "http://localhost:11434"
+        env["ANTHROPIC_AUTH_TOKEN"] = "ollama"
+        env["ANTHROPIC_API_KEY"] = ""
+    return env
+
+
+def modelos_ollama(url):
+    """Lista os modelos instalados no Ollama (GET /api/tags)."""
+    try:
+        with urllib.request.urlopen(url.rstrip("/") + "/api/tags", timeout=4) as r:
+            dados = json.loads(r.read().decode("utf-8"))
+        return [m["name"] for m in dados.get("models", [])]
+    except Exception:  # noqa: BLE001
+        return []
+
+
+# ============================================================
+# 2. ACHAR O CLAUDE CODE
+# ============================================================
+def achar_claude():
+    """Procura o executável 'claude' no PATH e em locais comuns de instalação."""
+    achado = shutil.which("claude")
+    if achado:
+        return achado
+    candidatos = [
+        Path.home() / ".local" / "bin" / "claude",
+        Path.home() / ".claude" / "local" / "claude",
+        Path.home() / ".local" / "bin" / "claude.exe",
+        Path(os.environ.get("APPDATA", "")) / "npm" / "claude.cmd",
+    ]
+    for c in candidatos:
+        if c.is_file():
+            return str(c)
+    return None
+
+
+def versao_claude(exe):
+    try:
+        r = subprocess.run([exe, "--version"], capture_output=True, text=True,
+                           timeout=20, encoding="utf-8", errors="replace",
+                           **_sem_janela())
+        return (r.stdout or r.stderr).strip()
+    except Exception as e:  # noqa: BLE001
+        return f"erro: {e}"
+
+
+def _sem_janela():
+    """No Windows, evita abrir uma janela de terminal para cada comando."""
+    if WINDOWS:
+        return {"creationflags": subprocess.CREATE_NO_WINDOW}
+    return {}
+
+
+# ============================================================
+# 3. CONVERSAR COM O CLAUDE CODE (streaming)
+# ============================================================
+class ExecucaoClaude:
+    """
+    Roda `claude -p` com saída em stream-json e entrega cada evento (dict)
+    pelo método eventos(). A mensagem vai pela entrada padrão (stdin), então
+    não há problema de aspas/acentos na linha de comando.
+    """
+
+    def __init__(self, prompt, cfg, sessao=None):
+        cwd, modo, modelo = cfg.get("cwd"), cfg.get("modo", "default"), (cfg.get("modelo") or "").strip()
+        exe = achar_claude()
+        if not exe:
+            raise RuntimeError("Não achei o comando 'claude'. Instale o Claude Code e reabra o app.")
+        cwd = Path(cwd or Path.home()).expanduser()
+        if not cwd.is_dir():
+            raise RuntimeError(f"A pasta de trabalho não existe: {cwd}")
+        if modo not in MODOS:
+            raise RuntimeError("Modo de permissão inválido.")
+
+        cmd = [exe, "-p", "--output-format", "stream-json", "--verbose",
+               "--include-partial-messages", "--permission-mode", modo]
+        if sessao:
+            if not SESSAO_OK.match(sessao):
+                raise RuntimeError("ID de sessão inválido.")
+            cmd += ["--resume", sessao]
+        if modelo:
+            if not MODELO_OK.match(modelo):
+                raise RuntimeError("Nome de modelo inválido.")
+            cmd += ["--model", modelo]
+
+        extra = ({"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.CREATE_NO_WINDOW}
+                 if WINDOWS else {"start_new_session": True})
+        self.proc = subprocess.Popen(cmd, cwd=str(cwd), env=ambiente(cfg), stdin=subprocess.PIPE,
+                                     stdout=subprocess.PIPE, stderr=subprocess.PIPE, **extra)
+        self.prompt = prompt
+        self.erros = []
+
+    def eventos(self):
+        import threading
+
+        def ler_stderr():
+            for linha in iter(self.proc.stderr.readline, b""):
+                txt = linha.decode("utf-8", errors="replace").rstrip()
+                if txt:
+                    self.erros.append(txt)
+
+        self.proc.stdin.write(self.prompt.encode("utf-8"))
+        self.proc.stdin.close()
+        threading.Thread(target=ler_stderr, daemon=True).start()
+
+        for linha in iter(self.proc.stdout.readline, b""):
+            txt = linha.decode("utf-8", errors="replace").strip()
+            if not txt:
+                continue
+            try:
+                yield json.loads(txt)
+            except json.JSONDecodeError:
+                yield {"type": "painel_texto", "texto": txt}
+        codigo = self.proc.wait()
+        yield {"type": "painel_fim", "codigo": codigo, "stderr": "\n".join(self.erros[-20:])}
+
+    def parar(self):
+        parar_processo(self.proc)
+
+
+def parar_processo(proc):
+    """Pede para o Claude encerrar o turno (SIGINT) e força se precisar."""
+    if proc.poll() is not None:
+        return
+    try:
+        if WINDOWS:
+            proc.send_signal(signal.CTRL_BREAK_EVENT)
+        else:
+            os.killpg(proc.pid, signal.SIGINT)
+        proc.wait(timeout=5)
+    except Exception:  # noqa: BLE001
+        try:
+            proc.kill()
+        except Exception:  # noqa: BLE001
+            pass
+
+
+# ============================================================
+# 4. SKILLS — LER, LISTAR, SALVAR, APAGAR
+# ============================================================
+def pasta_skills(escopo, cwd=None):
+    """'pessoal' = ~/.claude/skills  |  'projeto' = <pasta>/.claude/skills"""
+    if escopo == "projeto":
+        base = Path(cwd or "").expanduser()
+        if not cwd or not base.is_dir():
+            raise ValueError("Escolha uma pasta de projeto válida (campo 'Pasta de trabalho').")
+        return base.resolve() / ".claude" / "skills"
+    return SKILLS_PESSOAIS
+
+
+def ler_frontmatter(texto):
+    """Lê o cabeçalho YAML simples (chave: valor) do SKILL.md."""
+    dados = {}
+    if not texto.startswith("---"):
+        return dados
+    fim = texto.find("\n---", 3)
+    if fim == -1:
+        return dados
+    linhas = texto[3:fim].strip("\n").splitlines()
+    i = 0
+    while i < len(linhas):
+        m = re.match(r"^([A-Za-z0-9_-]+)\s*:\s*(.*)$", linhas[i])
+        if m:
+            chave, valor = m.group(1), m.group(2).strip()
+            if valor in (">", "|", ">-", "|-", ">+", "|+"):
+                partes = []
+                while i + 1 < len(linhas) and (linhas[i + 1].startswith((" ", "\t")) or not linhas[i + 1].strip()):
+                    i += 1
+                    partes.append(linhas[i].strip())
+                valor = " ".join(p for p in partes if p)
+            dados[chave] = valor.strip("\"'")
+        i += 1
+    return dados
+
+
+def slug(texto):
+    s = re.sub(r"[^a-z0-9-]+", "-", (texto or "").lower()).strip("-")
+    return s[:64] or "skill"
+
+
+def listar_skills(escopo, cwd=None):
+    pasta = pasta_skills(escopo, cwd)
+    saida = []
+    if pasta.is_dir():
+        for d in sorted(pasta.iterdir()):
+            arq = d / "SKILL.md"
+            if d.is_dir() and arq.is_file():
+                fm = ler_frontmatter(arq.read_text(encoding="utf-8", errors="replace"))
+                saida.append({
+                    "pasta": d.name,
+                    "nome": fm.get("name", d.name),
+                    "descricao": fm.get("description", ""),
+                    "arquivos": sum(1 for p in d.rglob("*") if p.is_file()),
+                })
+    return saida, pasta
+
+
+def caminho_skill(escopo, cwd, nome):
+    if not NOME_OK.match(nome or ""):
+        raise ValueError("Nome inválido: use só letras minúsculas, números e hífen (ex.: blender-bpy).")
+    return pasta_skills(escopo, cwd) / nome
+
+
+def ler_skill(escopo, cwd, nome):
+    d = caminho_skill(escopo, cwd, nome)
+    return (d / "SKILL.md").read_text(encoding="utf-8", errors="replace")
+
+
+def salvar_skill(escopo, cwd, nome, conteudo, sobrescrever=False):
+    destino = caminho_skill(escopo, cwd, nome)
+    if not (conteudo or "").strip():
+        raise ValueError("O SKILL.md está vazio.")
+    if destino.exists() and not sobrescrever:
+        raise FileExistsError(f"A skill '{nome}' já existe.")
+    destino.mkdir(parents=True, exist_ok=True)
+    (destino / "SKILL.md").write_text(conteudo, encoding="utf-8")
+    return destino
+
+
+def apagar_skill(escopo, cwd, nome):
+    destino = caminho_skill(escopo, cwd, nome)
+    if not (destino / "SKILL.md").is_file():
+        raise ValueError("Skill não encontrada.")
+    shutil.rmtree(destino)
+
+
+# ============================================================
+# 5. INSTALAR SKILLS — .zip / .skill / GitHub
+# ============================================================
+def extrair_zip_seguro(dados, destino):
+    """Extrai um .zip/.skill impedindo caminhos que saiam da pasta (zip slip)."""
+    destino = Path(destino).resolve()
+    with zipfile.ZipFile(io.BytesIO(dados)) as z:
+        if sum(i.file_size for i in z.infolist()) > 500 * 1024 * 1024:
+            raise ValueError("Arquivo descompactado grande demais.")
+        for info in z.infolist():
+            alvo = (destino / info.filename).resolve()
+            if destino not in alvo.parents and alvo != destino:
+                raise ValueError(f"Caminho suspeito no zip: {info.filename}")
+            if info.is_dir():
+                alvo.mkdir(parents=True, exist_ok=True)
+            else:
+                alvo.parent.mkdir(parents=True, exist_ok=True)
+                with z.open(info) as src, open(alvo, "wb") as dst:
+                    shutil.copyfileobj(src, dst)
+
+
+def achar_skills_em(pasta):
+    """Acha todas as pastas que têm um SKILL.md dentro de 'pasta'."""
+    pasta = Path(pasta)
+    achadas = []
+    for arq in sorted(pasta.rglob("SKILL.md")):
+        # ignora pastas ocultas (.git, .github...), menos a .claude
+        if any(p.startswith(".") and p != ".claude" for p in arq.relative_to(pasta).parts[:-1]):
+            continue
+        d = arq.parent
+        fm = ler_frontmatter(arq.read_text(encoding="utf-8", errors="replace"))
+        achadas.append({
+            "id": str(d.relative_to(pasta)).replace("\\", "/"),
+            "nome": slug(fm.get("name") or d.name),
+            "tem_nome": bool(fm.get("name")),
+            "descricao": fm.get("description", ""),
+        })
+    return achadas
+
+
+def copiar_skill(origem, destino_base, nome, sobrescrever=False):
+    destino_base = Path(destino_base)
+    destino = destino_base / nome
+    if destino.exists():
+        if not sobrescrever:
+            raise FileExistsError(f"A skill '{nome}' já existe.")
+        shutil.rmtree(destino)
+    destino_base.mkdir(parents=True, exist_ok=True)
+    shutil.copytree(origem, destino)
+    return nome
+
+
+def instalar_arquivo(caminho_arquivo, escopo, cwd=None, sobrescrever=False):
+    """Instala todas as skills de um .zip ou .skill."""
+    dados = Path(caminho_arquivo).read_bytes()
+    base = pasta_skills(escopo, cwd)
+    tmp = Path(tempfile.mkdtemp(prefix="painel-zip-"))
+    try:
+        extrair_zip_seguro(dados, tmp)
+        achadas = achar_skills_em(tmp)
+        if not achadas:
+            raise ValueError("Nenhum SKILL.md dentro do arquivo.")
+        instaladas = []
+        for s in achadas:
+            nome = s["nome"]
+            if s["id"] == "." and not s["tem_nome"]:
+                nome = slug(Path(caminho_arquivo).stem)  # sem 'name': usa o nome do arquivo
+            instaladas.append(copiar_skill(tmp / s["id"], base, nome, sobrescrever))
+        return instaladas
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+class VarreduraGitHub:
+    """
+    Baixa um repositório do GitHub (sem precisar de git) e lista as skills.
+    Aceita:
+      https://github.com/dono/repo
+      https://github.com/dono/repo/tree/branch/caminho/da/skill
+    """
+
+    def __init__(self, url):
+        p = urllib.parse.urlparse(url.strip())
+        if p.netloc not in ("github.com", "www.github.com"):
+            raise ValueError("Use um link do github.com.")
+        partes = [x for x in p.path.split("/") if x]
+        if len(partes) < 2:
+            raise ValueError("Link incompleto. Ex.: https://github.com/dono/repo")
+        dono, repo = partes[0], partes[1].removesuffix(".git")
+        ref, sub = "HEAD", ""
+        if len(partes) >= 4 and partes[2] in ("tree", "blob"):
+            ref, sub = partes[3], "/".join(partes[4:])
+            if sub.endswith("SKILL.md"):
+                sub = sub[: -len("SKILL.md")].rstrip("/")
+
+        zip_url = f"https://github.com/{dono}/{repo}/archive/{urllib.parse.quote(ref)}.zip"
+        req = urllib.request.Request(zip_url, headers={"User-Agent": "painel-claude-code"})
+        with urllib.request.urlopen(req, timeout=120) as r:
+            dados = r.read(LIMITE_DOWNLOAD + 1)
+        if len(dados) > LIMITE_DOWNLOAD:
+            raise ValueError("Repositório grande demais (> 200 MB).")
+
+        self.tmp = Path(tempfile.mkdtemp(prefix="painel-gh-"))
+        extrair_zip_seguro(dados, self.tmp)
+        raizes = [d for d in self.tmp.iterdir() if d.is_dir()]
+        raiz = raizes[0] if len(raizes) == 1 else self.tmp
+        self.base = (raiz / sub).resolve() if sub else raiz
+        if not self.base.is_dir() or raiz.resolve() not in [self.base, *self.base.parents]:
+            self.limpar()
+            raise ValueError(f"Caminho '{sub}' não encontrado no repositório.")
+        self.skills = achar_skills_em(self.base)
+        if not self.skills:
+            self.limpar()
+            raise ValueError("Não achei nenhum SKILL.md nesse link.")
+
+    def instalar(self, ids, escopo, cwd=None, sobrescrever=False):
+        destino = pasta_skills(escopo, cwd)
+        mapa = {s["id"]: s for s in self.skills}
+        feitas = []
+        for sid in ids:
+            s = mapa[sid]
+            nome = s["nome"] if (s["id"] != "." or s["tem_nome"]) else slug(self.base.name)
+            feitas.append(copiar_skill(self.base / sid, destino, nome, sobrescrever))
+        return feitas
+
+    def limpar(self):
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+
+# ============================================================
+# 6. GERAR UM SKILL.md USANDO O PRÓPRIO CLAUDE CODE
+# ============================================================
+def gerar_skill(pedido, cfg):
+    exe = achar_claude()
+    if not exe:
+        raise RuntimeError("Não achei o comando 'claude'.")
+    if not pedido.strip():
+        raise ValueError("Descreva a skill que você quer.")
+    instrucao = (
+        "Escreva o conteúdo completo de um arquivo SKILL.md para uma skill do Claude Code.\n"
+        "Formato obrigatório: começa com frontmatter YAML entre linhas '---' contendo "
+        "'name' (minúsculas, números e hífens) e 'description' (uma frase dizendo QUANDO usar a skill), "
+        "depois as instruções em Markdown: objetivo, passo a passo, convenções, exemplos de código "
+        "e erros comuns. Seja prático e específico. Escreva em português do Brasil.\n"
+        "Responda SOMENTE com o conteúdo do arquivo, sem cercas de código e sem comentários.\n\n"
+        f"Pedido do usuário: {pedido}"
+    )
+    tmp = tempfile.mkdtemp(prefix="painel-gerar-")  # pasta vazia: não lê nenhum projeto seu
+    try:
+        cmd = [exe, "-p", "--output-format", "json", "--permission-mode", "dontAsk"]
+        modelo = (cfg.get("modelo") or "").strip()
+        if modelo and MODELO_OK.match(modelo):
+            cmd += ["--model", modelo]
+        r = subprocess.run(cmd, input=instrucao.encode("utf-8"), cwd=tmp, env=ambiente(cfg), capture_output=True,
+                           timeout=600, **_sem_janela())
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+    try:
+        res = json.loads(r.stdout.decode("utf-8", errors="replace"))
+    except json.JSONDecodeError:
+        raise RuntimeError((r.stderr or r.stdout).decode("utf-8", errors="replace")[:800] or "Sem resposta.")
+    texto = (res.get("result") or "").strip()
+    texto = re.sub(r"^```[a-zA-Z]*\n|\n```$", "", texto).strip()
+    if res.get("is_error") or not texto:
+        raise RuntimeError(texto or "O Claude não devolveu conteúdo.")
+    nome = slug(ler_frontmatter(texto).get("name", "nova-skill"))
+    return texto + "\n", nome
+
+
+# ============================================================
+# 7. PLUGINS — roda `claude plugin <args>`
+# ============================================================
+def rodar_plugin(args, cfg):
+    exe = achar_claude()
+    if not exe:
+        raise RuntimeError("Não achei o comando 'claude'.")
+    if not args or len(args) > 8:
+        raise ValueError("Digite o que vem depois de 'claude plugin'.")
+    for a in args:
+        if not re.match(r"^[A-Za-z0-9@._:/\-]{1,200}$", a):
+            raise ValueError(f"Argumento não permitido: {a!r}")
+    r = subprocess.run([exe, "plugin", *args], capture_output=True, timeout=300,
+                       stdin=subprocess.DEVNULL, cwd=str(Path.home()), env=ambiente(cfg), **_sem_janela())
+    saida = (r.stdout + b"\n" + r.stderr).decode("utf-8", errors="replace").strip()
+    return r.returncode, saida

@@ -1,0 +1,4 @@
+1.1.0
+- O app agora se atualiza sozinho pelo GitHub quando abre.
+- Dicas em português para erros de conexão (Ollama x Conta Anthropic).
+- Erros não aparecem mais repetidos na conversa.
