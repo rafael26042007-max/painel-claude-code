@@ -21,12 +21,12 @@ import sys
 import time
 from pathlib import Path
 
-from PySide6.QtCore import QEvent, QObject, Qt, QThread, QTimer, Signal, QUrl
+from PySide6.QtCore import QByteArray, QEvent, QObject, Qt, QThread, QTimer, Signal, QUrl
 from PySide6.QtGui import QDesktopServices, QFont, QIcon, QKeySequence, QPixmap, QShortcut
 from PySide6.QtWidgets import (
     QApplication, QButtonGroup, QCheckBox, QComboBox, QDialog, QFileDialog, QFrame,
     QGridLayout, QGroupBox, QHBoxLayout, QLabel, QLineEdit, QListWidget, QListWidgetItem,
-    QMainWindow, QMessageBox, QPlainTextEdit, QPushButton, QRadioButton, QStackedWidget,
+    QMainWindow, QMessageBox, QPlainTextEdit, QPushButton, QRadioButton, QScrollArea, QStackedWidget,
     QTextBrowser, QVBoxLayout, QWidget,
 )
 
@@ -40,14 +40,18 @@ from modelos import MODELOS
 # ============================================================
 LARANJA = "#d97757"
 ESTILO = f"""
-* {{ font-family: 'Segoe UI', 'Ubuntu', 'Noto Sans', sans-serif; font-size: 10pt; color: #e8e6e3; }}
+* {{ font-family: 'Segoe UI', 'Ubuntu', 'Noto Sans', sans-serif; font-size: __PT__pt; color: #e8e6e3; }}
 QMainWindow, QDialog, QWidget#fundo {{ background: #141413; }}
 QFrame#barra {{ background: #1c1b1a; border-right: 1px solid #2c2b29; }}
 QListWidget#menu {{ background: transparent; border: none; outline: none; }}
 QListWidget#menu::item {{ padding: 10px 14px; border-radius: 8px; margin: 2px 8px; }}
 QListWidget#menu::item:selected {{ background: #2e2c2a; color: {LARANJA}; }}
 QListWidget#menu::item:hover {{ background: #262523; }}
-QLabel#titulo {{ font-size: 15pt; font-weight: 600; }}
+QListWidget#menuc {{ background: transparent; border: none; outline: none; }}
+QListWidget#menuc::item {{ padding: 10px 0px; border-radius: 8px; margin: 2px 6px; }}
+QListWidget#menuc::item:selected {{ background: #2e2c2a; }}
+QListWidget#menuc::item:hover {{ background: #262523; }}
+QLabel#titulo {{ font-size: __PT_TITULO__pt; font-weight: 600; }}
 QLabel#sub {{ color: #9b978f; }}
 QLineEdit, QPlainTextEdit, QComboBox, QTextBrowser, QListWidget {{
     background: #1f1e1d; border: 1px solid #34322f; border-radius: 8px; padding: 6px;
@@ -65,8 +69,22 @@ QGroupBox {{ border: 1px solid #2f2d2a; border-radius: 10px; margin-top: 14px; p
 QGroupBox::title {{ subcontrol-origin: margin; left: 12px; padding: 0 4px; color: {LARANJA}; font-weight: 600; }}
 QScrollBar:vertical {{ background: transparent; width: 10px; }}
 QScrollBar::handle:vertical {{ background: #3a3835; border-radius: 5px; min-height: 30px; }}
-QScrollBar::add-line, QScrollBar::sub-line {{ height: 0; }}
+QScrollBar:horizontal {{ background: transparent; height: 10px; }}
+QScrollBar::handle:horizontal {{ background: #3a3835; border-radius: 5px; min-width: 30px; }}
+QScrollBar::add-line, QScrollBar::sub-line {{ height: 0; width: 0; }}
+QStatusBar {{ background: #1c1b1a; color: #9b978f; }}
 """
+ESTILO_BASE = ESTILO
+
+
+def estilo(pt=10):
+    """O mesmo tema escuro, com o tamanho de letra escolhido (zoom)."""
+    return ESTILO_BASE.replace("__PT__", str(pt)).replace("__PT_TITULO__", str(pt + 5))
+
+
+ESTILO = estilo(10)
+ZOOM_MIN, ZOOM_MAX = 7, 18
+
 MONO = QFont("Cascadia Mono, Consolas, DejaVu Sans Mono, monospace")
 MONO.setStyleHint(QFont.Monospace)
 
@@ -111,6 +129,12 @@ class TrabalhoChat(QThread):
     def parar(self):
         if self.execucao:
             self.execucao.parar()
+
+
+def caixa_encolhivel(combo, letras=10):
+    """A caixa não usa o maior item como largura mínima (senão a janela não encolhe)."""
+    combo.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
+    combo.setMinimumContentsLength(letras)
 
 
 def rodar(pai, funcao, *args, ok=None, erro=None):
@@ -234,12 +258,11 @@ class PaginaChat(QWidget):
 
         self.modelo = QComboBox()
         self.modelo.setEditable(True)
-        self.modelo.setMinimumWidth(200)
         self.modelo.setEditText(cfg["modelo"])
         self.modelo.lineEdit().setPlaceholderText("modelo (vazio = padrão)")
         self.modelo.currentTextChanged.connect(lambda _: self.guardar())
         self.modelo.activated.connect(self.ao_escolher_modelo)
-        self.modelo.setMinimumWidth(260)
+        self.modelo.setMinimumWidth(120)
         topo.addWidget(self.modelo, 1, 2)
 
         self.modo = QComboBox()
@@ -255,6 +278,8 @@ class PaginaChat(QWidget):
         nova = QPushButton("Nova conversa")
         nova.clicked.connect(self.nova_conversa)
         topo.addWidget(nova, 1, 4)
+        for combo in (self.provedor, self.modelo, self.modo):
+            caixa_encolhivel(combo)
 
         # --- força (effort) ---
         topo.addWidget(QLabel("Força"), 2, 0)
@@ -265,9 +290,13 @@ class PaginaChat(QWidget):
             self.esforco.addItem(nomes_forca[e], e)
         self.esforco.setCurrentIndex(nucleo.ESFORCOS.index(cfg.get("esforco", "auto")))
         self.esforco.currentIndexChanged.connect(self.guardar)
+        caixa_encolhivel(self.esforco)
         topo.addWidget(self.esforco, 2, 1)
         dica_forca = QLabel("Automática: “opa” vai em baixa, pedidos de código em alta.")
         dica_forca.setObjectName("sub")
+        dica_forca.setWordWrap(True)
+        dica_forca.setMinimumWidth(10)
+        self.dica_forca = dica_forca
         topo.addWidget(dica_forca, 2, 2, 1, 2)
         self.manter = QCheckBox("Manter modelo carregado")
         self.manter.setToolTip("Ollama: aquece o modelo ao abrir, mantém na memória enquanto o app\n"
@@ -277,7 +306,31 @@ class PaginaChat(QWidget):
         topo.addWidget(self.manter, 2, 4)
         topo.setColumnStretch(1, 1)
         topo.setColumnStretch(3, 1)
-        lay.addLayout(topo)
+        # a grade de ajustes fica dentro de um painel que pode recolher
+        self.area_ajustes = QWidget()
+        self.area_ajustes.setLayout(topo)
+        topo.setContentsMargins(0, 0, 0, 0)
+
+        # linha de resumo (aparece com os ajustes recolhidos)
+        resumo = QHBoxLayout()
+        self.botao_ajustes = QPushButton("⚙ Ajustes ▾")
+        self.botao_ajustes.clicked.connect(lambda: self.mostrar_ajustes(not self.area_ajustes.isVisible()))
+        resumo.addWidget(self.botao_ajustes)
+        self.resumo = QLabel("")
+        self.resumo.setObjectName("sub")
+        self.resumo.setMinimumWidth(10)
+        resumo.addWidget(self.resumo, 1)
+        self.nova_mini = QPushButton("Nova")
+        self.nova_mini.setToolTip("Nova conversa")
+        self.nova_mini.clicked.connect(self.nova_conversa)
+        resumo.addWidget(self.nova_mini)
+        self.linha_resumo = QWidget()
+        self.linha_resumo.setLayout(resumo)
+        resumo.setContentsMargins(0, 0, 0, 0)
+
+        lay.addWidget(self.linha_resumo)
+        lay.addWidget(self.area_ajustes)
+        self.mostrar_ajustes(True)
 
         # --- conversa ---
         self.conversa = QTextBrowser()
@@ -320,6 +373,23 @@ class PaginaChat(QWidget):
         self.adicionar("info", "Dica: digite `/nome-da-skill` no começo da mensagem para chamar uma skill direto.")
 
     # ---------- configuração ----------
+    def mostrar_ajustes(self, mostrar):
+        """Abre/fecha a área de ajustes. Fechada, sobra só uma linha com o resumo."""
+        self.area_ajustes.setVisible(mostrar)
+        self.botao_ajustes.setText("⚙ Ajustes ▴" if mostrar else "⚙ Ajustes ▾")
+        self.resumo.setVisible(not mostrar)
+        self.nova_mini.setVisible(not mostrar)
+        self.atualizar_resumo()
+
+    def atualizar_resumo(self):
+        if not hasattr(self, "resumo"):
+            return
+        cfg = self.janela.cfg
+        conexao = "Ollama" if cfg.get("provedor") == "ollama" else "Anthropic"
+        modelo = cfg.get("modelo") or "padrão"
+        forca = {"auto": "força auto"}.get(cfg.get("esforco", "auto"), f"força {cfg.get('esforco')}")
+        self.resumo.setText(f"{conexao} · {modelo} · {self.modo.currentText()} · {forca}")
+
     def escolher_pasta(self):
         d = QFileDialog.getExistingDirectory(self, "Pasta de trabalho", self.pasta.text())
         if d:
@@ -350,6 +420,7 @@ class PaginaChat(QWidget):
         if hasattr(self, "esforco"):
             cfg["esforco"] = self.esforco.currentData()
         nucleo.salvar_config(cfg)
+        self.atualizar_resumo()
 
     def atualizar_modelos(self, escolher=None):
         """
@@ -647,8 +718,10 @@ class PaginaSkills(QWidget):
         lay.addWidget(t)
 
         linha = QHBoxLayout()
-        self.r_pessoal = QRadioButton("Pessoais (valem em qualquer pasta)")
-        self.r_projeto = QRadioButton("Do projeto (pasta de trabalho)")
+        self.r_pessoal = QRadioButton("Pessoais")
+        self.r_pessoal.setToolTip("Valem em qualquer pasta (~/.claude/skills)")
+        self.r_projeto = QRadioButton("Do projeto")
+        self.r_projeto.setToolTip("Só na pasta de trabalho (<pasta>/.claude/skills)")
         self.r_pessoal.setChecked(True)
         grupo = QButtonGroup(self)
         grupo.addButton(self.r_pessoal)
@@ -661,6 +734,8 @@ class PaginaSkills(QWidget):
 
         self.caminho = QLabel()
         self.caminho.setObjectName("sub")
+        self.caminho.setWordWrap(True)
+        self.caminho.setMinimumWidth(10)
         self.caminho.setTextInteractionFlags(Qt.TextSelectableByMouse)
         lay.addWidget(self.caminho)
 
@@ -669,19 +744,21 @@ class PaginaSkills(QWidget):
         self.lista.itemDoubleClicked.connect(lambda _: self.editar())
         lay.addWidget(self.lista, 1)
 
-        botoes = QHBoxLayout()
-        for rotulo, func, nome_obj in [("Nova skill", self.nova, "primario"), ("Editar", self.editar, ""),
-                                       ("Apagar", self.apagar, "perigo"), ("Abrir pasta", self.abrir, ""),
-                                       ("Atualizar", self.atualizar, "")]:
+        botoes = QGridLayout()   # 3 colunas: cabe mesmo com a janela estreita
+        for i, (rotulo, func, nome_obj) in enumerate([
+                ("Nova skill", self.nova, "primario"), ("Editar", self.editar, ""),
+                ("Apagar", self.apagar, "perigo"), ("Abrir pasta", self.abrir, ""),
+                ("Atualizar", self.atualizar, "")]):
             b = QPushButton(rotulo)
             if nome_obj:
                 b.setObjectName(nome_obj)
             b.clicked.connect(func)
-            botoes.addWidget(b)
-        botoes.addStretch()
+            botoes.addWidget(b, i // 3, i % 3)
         lay.addLayout(botoes)
 
         aviso = QLabel("Skills novas valem na próxima mensagem. Numa sessão aberta no terminal, use /reload-skills.")
+        aviso.setWordWrap(True)
+        aviso.setMinimumWidth(10)
         aviso.setObjectName("sub")
         lay.addWidget(aviso)
 
@@ -771,6 +848,7 @@ class PaginaInstalar(QWidget):
         destino.addWidget(QLabel("Instalar em:"))
         self.escopo = QComboBox()
         self.escopo.addItems(["Pessoal (todas as pastas)", "Só no projeto atual"])
+        caixa_encolhivel(self.escopo, 8)
         destino.addWidget(self.escopo)
         self.sobrescrever = QCheckBox("Substituir se já existir")
         destino.addWidget(self.sobrescrever)
@@ -784,7 +862,7 @@ class PaginaInstalar(QWidget):
             b = QPushButton(f"{m['titulo']}\n[{m['categoria']}]")
             b.setMinimumHeight(52)
             b.clicked.connect(lambda _=False, m=m: self.abrir_modelo(m["nome"], m["conteudo"]))
-            grade.addWidget(b, i // 3, i % 3)
+            grade.addWidget(b, i // 2, i % 2)
         lay.addWidget(g1)
 
         # --- gerar com o Claude ---
@@ -806,13 +884,16 @@ class PaginaInstalar(QWidget):
         self.url = QLineEdit()
         self.url.setPlaceholderText("https://github.com/dono/repo   ou   …/tree/main/skills/nome-da-skill")
         linha.addWidget(self.url, 1)
+        l3.addLayout(linha)
+        linha_b = QHBoxLayout()
         exemplo = QPushButton("Exemplo: anthropics/skills")
         exemplo.clicked.connect(lambda: self.url.setText("https://github.com/anthropics/skills"))
-        linha.addWidget(exemplo)
+        linha_b.addWidget(exemplo)
+        linha_b.addStretch()
         self.botao_procurar = QPushButton("Procurar skills")
         self.botao_procurar.clicked.connect(self.procurar)
-        linha.addWidget(self.botao_procurar)
-        l3.addLayout(linha)
+        linha_b.addWidget(self.botao_procurar)
+        l3.addLayout(linha_b)
         self.achadas = QListWidget()
         self.achadas.setMinimumHeight(140)
         l3.addWidget(self.achadas)
@@ -831,7 +912,10 @@ class PaginaInstalar(QWidget):
         # --- arquivo ---
         g4 = QGroupBox("De um arquivo .zip ou .skill")
         l4 = QHBoxLayout(g4)
-        l4.addWidget(QLabel("Pacotes de skill baixados (como os que o Claude manda) entram aqui."))
+        texto_arq = QLabel("Pacotes de skill baixados (como os que o Claude manda) entram aqui.")
+        texto_arq.setWordWrap(True)
+        texto_arq.setMinimumWidth(10)
+        l4.addWidget(texto_arq, 1)
         l4.addStretch()
         b = QPushButton("Escolher arquivo…")
         b.clicked.connect(self.instalar_arquivo)
@@ -971,8 +1055,8 @@ class PaginaPlugins(QWidget):
 
         rapidos = QHBoxLayout()
         for rotulo, comando in [("Ajuda", "--help"),
-                                ("Adicionar marketplace anthropics/skills", "marketplace add anthropics/skills"),
-                                ("Listar marketplaces", "marketplace list")]:
+                                ("+ anthropics/skills", "marketplace add anthropics/skills"),
+                                ("Marketplaces", "marketplace list")]:
             b = QPushButton(rotulo)
             b.clicked.connect(lambda _=False, c=comando: (self.args.setText(c), self.executar()))
             rapidos.addWidget(b)
@@ -1013,6 +1097,7 @@ class JanelaPrincipal(QMainWindow):
             self.cfg["cwd"] = str(Path.home())
         self.setWindowTitle("Painel Claude Code")
         self.resize(1180, 780)
+        self.setMinimumSize(480, 380)
 
         fundo = QWidget()
         fundo.setObjectName("fundo")
@@ -1025,6 +1110,8 @@ class JanelaPrincipal(QMainWindow):
         barra = QFrame()
         barra.setObjectName("barra")
         barra.setFixedWidth(210)
+        self.barra = barra
+        self.compacta = False
         lb = QVBoxLayout(barra)
         lb.setContentsMargins(0, 18, 0, 12)
         linha_logo = QHBoxLayout()
@@ -1034,14 +1121,19 @@ class JanelaPrincipal(QMainWindow):
             30, 30, Qt.KeepAspectRatio, Qt.SmoothTransformation))
         linha_logo.addWidget(figura)
         logo = QLabel("<b style='font-size:12pt'>Claude Code</b>")
+        self.logo_texto = logo
         linha_logo.addWidget(logo, 1)
         lb.addLayout(linha_logo)
         self.menu = QListWidget()
         self.menu.setObjectName("menu")
-        for nome in ["💬  Chat", "🧩  Skills", "⬇  Instalar", "🔌  Plugins"]:
+        self.menu.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.menu.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.nomes_menu = ["💬  Chat", "🧩  Skills", "⬇  Instalar", "🔌  Plugins"]
+        for nome in self.nomes_menu:
             self.menu.addItem(nome)
         lb.addWidget(self.menu, 1)
-        self.botao_update = QPushButton(f"🔄  Atualizar (v{atualizador.versao_local()})")
+        self.botao_update = QPushButton()
+        self.texto_update(f"🔄  Atualizar (v{atualizador.versao_local()})")
         self.botao_update.clicked.connect(lambda: self.procurar_atualizacao(manual=True))
         lb.addWidget(self.botao_update)
         lb.addSpacing(8)
@@ -1063,12 +1155,31 @@ class JanelaPrincipal(QMainWindow):
         self.pag_skills = PaginaSkills(self)
         self.pag_instalar = PaginaInstalar(self)
         self.pag_plugins = PaginaPlugins(self)
-        for p in (self.pag_chat, self.pag_skills, self.pag_instalar, self.pag_plugins):
-            self.paginas.addWidget(p)
+        self.paginas.addWidget(self.pag_chat)
+        for p in (self.pag_skills, self.pag_instalar, self.pag_plugins):
+            rolagem = QScrollArea()
+            rolagem.setWidget(p)
+            rolagem.setWidgetResizable(True)
+            rolagem.setFrameShape(QFrame.NoFrame)
+            rolagem.setStyleSheet("QScrollArea, QScrollArea > QWidget > QWidget { background: #141413; }")
+            self.paginas.addWidget(rolagem)
         lay.addWidget(self.paginas, 1)
 
         self.menu.currentRowChanged.connect(self.trocar_pagina)
         self.menu.setCurrentRow(0)
+
+        # tamanho da tela: zoom (Ctrl+= / Ctrl+- / Ctrl+0) e janela lembrada
+        self.zoom = int(self.cfg.get("zoom", 10))
+        QShortcut(QKeySequence("Ctrl+="), self, activated=lambda: self.mudar_zoom(+1))
+        QShortcut(QKeySequence("Ctrl++"), self, activated=lambda: self.mudar_zoom(+1))
+        QShortcut(QKeySequence("Ctrl+-"), self, activated=lambda: self.mudar_zoom(-1))
+        QShortcut(QKeySequence("Ctrl+0"), self, activated=lambda: self.mudar_zoom(0))
+        geometria = self.cfg.get("janela")
+        if geometria:
+            try:
+                self.restoreGeometry(QByteArray.fromBase64(geometria.encode("ascii")))
+            except Exception:  # noqa: BLE001
+                pass
         self.pag_skills.atualizar()
         rodar(self, self.checar_claude, ok=self.info.setText, erro=self.info.setText)
 
@@ -1169,28 +1280,28 @@ class JanelaPrincipal(QMainWindow):
     # ---------- atualização automática ----------
     def procurar_atualizacao(self, manual=False):
         self.botao_update.setEnabled(False)
-        self.botao_update.setText("🔄  Procurando…")
+        self.texto_update("🔄  Procurando…")
 
         def resultado(achou):
             if not achou:
                 self.botao_update.setEnabled(True)
-                self.botao_update.setText(f"🔄  Atualizar (v{atualizador.versao_local()})")
+                self.texto_update(f"🔄  Atualizar (v{atualizador.versao_local()})")
                 if manual:
                     QMessageBox.information(self, "Atualização", "Você já está na versão mais nova.")
                 return
             versao, notas = achou
             if self.pag_chat.trabalho and self.pag_chat.trabalho.isRunning():
                 # não interrompe uma resposta: tenta de novo em 1 minuto
-                self.botao_update.setText(f"⬇  v{versao} disponível")
+                self.texto_update(f"⬇  v{versao} disponível")
                 self.botao_update.setEnabled(True)
                 return QTimer.singleShot(60000, self.procurar_atualizacao)
-            self.botao_update.setText(f"⬇  Instalando v{versao}…")
+            self.texto_update(f"⬇  Instalando v{versao}…")
             rodar(self, atualizador.aplicar,
                   ok=lambda _: self.reiniciar(versao, notas), erro=falhou)
 
         def falhou(msg):
             self.botao_update.setEnabled(True)
-            self.botao_update.setText(f"🔄  Atualizar (v{atualizador.versao_local()})")
+            self.texto_update(f"🔄  Atualizar (v{atualizador.versao_local()})")
             if manual:
                 QMessageBox.warning(self, "Atualização", f"Não deu para atualizar agora:\n{msg}")
         rodar(self, atualizador.verificar, ok=resultado, erro=falhou)
@@ -1209,12 +1320,55 @@ class JanelaPrincipal(QMainWindow):
             return "⚠ Comando 'claude' não encontrado.\nInstale o Claude Code e reabra."
         return f"✔ {nucleo.versao_claude(exe)}\n{exe}"
 
+    # ---------- tamanho na tela ----------
+    def texto_update(self, texto):
+        self._texto_update = texto
+        self.botao_update.setToolTip(texto)
+        self.botao_update.setText(texto.split()[0] if self.compacta else texto)
+
+    def mudar_zoom(self, passo):
+        """+1 aumenta a letra, -1 diminui, 0 volta ao normal (10)."""
+        self.zoom = 10 if passo == 0 else max(ZOOM_MIN, min(ZOOM_MAX, self.zoom + passo))
+        QApplication.instance().setStyleSheet(estilo(self.zoom))
+        self.cfg["zoom"] = self.zoom
+        nucleo.salvar_config(self.cfg)
+        self.statusBar().showMessage(f"Zoom: {round(self.zoom * 10)}%  (Ctrl+0 volta ao normal)", 2500)
+
+    def resizeEvent(self, ev):
+        """Janela estreita: a barra lateral vira só ícones para sobrar espaço."""
+        if not hasattr(self, "pag_chat"):      # ainda montando a janela
+            return super().resizeEvent(ev)
+        compacta = self.width() < 860
+        if compacta != self.compacta:
+            self.compacta = compacta
+            self.barra.setFixedWidth(64 if compacta else 210)
+            self.logo_texto.setVisible(not compacta)
+            self.menu.setObjectName("menuc" if compacta else "menu")   # menos espaço interno
+            self.menu.style().unpolish(self.menu)
+            self.menu.style().polish(self.menu)
+            for i, nome in enumerate(self.nomes_menu):
+                item = self.menu.item(i)
+                item.setText(nome.split()[0] if compacta else nome)
+                item.setTextAlignment(Qt.AlignCenter if compacta else Qt.AlignLeft | Qt.AlignVCenter)
+                item.setToolTip(nome.split(maxsplit=1)[1])
+            self.info.setVisible(not compacta)
+            self.ollama_info.setVisible(not compacta)
+            self.texto_update(self._texto_update)
+        self.pag_chat.dica_forca.setVisible(self.width() > 1000)
+        estreita = self.width() < 900
+        if estreita != getattr(self, "estreita", None):
+            self.estreita = estreita
+            self.pag_chat.mostrar_ajustes(not estreita)   # estreita: recolhe; larga: abre
+        super().resizeEvent(ev)
+
     def trocar_pagina(self, i):
         self.paginas.setCurrentIndex(i)
         if i == 1:
             self.pag_skills.atualizar()
 
     def closeEvent(self, ev):
+        self.cfg["janela"] = self.saveGeometry().toBase64().data().decode("ascii")
+        nucleo.salvar_config(self.cfg)
         if self.cfg.get("manter_carregado", True) and getattr(self, "modelo_aquecido", None):
             nucleo.ollama_liberar(self.cfg["ollama_url"], self.modelo_aquecido)  # devolve a GPU
         t = self.pag_chat.trabalho
@@ -1248,7 +1402,7 @@ def main():
     ico, png = icone.caminhos()
     app.setWindowIcon(QIcon(str(ico if os.name == "nt" else png)))
     app.setApplicationName("Painel Claude Code")
-    app.setStyleSheet(ESTILO)
+    app.setStyleSheet(estilo(int(nucleo.carregar_config().get("zoom", 10))))
     filtro = SemRodinha(app)
     app.installEventFilter(filtro)
     janela = JanelaPrincipal()
