@@ -12,6 +12,7 @@ Cada bloco = **uma** chamada de `execute_blender_code`.
 6. Exportar a animação para Unity (FBX) e web (GLB)
 7. Animar qualquer coisa com quadros-chave (método)
 8. Vídeo vitrine do V8 para Instagram (Reels): rotação de show, som, fumaça, câmera e corte
+9. Antes × depois do render (maquete cinza → render final, com linha que varre a tela)
 
 ---
 
@@ -177,3 +178,25 @@ varetas, balancins e a chama de cada cilindro** (`animar_valvulas_v8`), e a "pes
 pela frente e depois anda até o **câmbio aberto** (`ROTEIRO_MAO`, `ALVO_MAO`, `ABRE_FECHA_MAO`).
 O som tem harmônicos das explosões (como um V8 de verdade num dinamômetro), ronco de admissão, assobio do
 turbo e o "psssh tu-tu-tu" do alívio.
+
+
+---
+
+## 9. Antes × depois do render
+
+Depois da receita 8 (`video_vitrine_v8`). Um Ctrl+F12 só faz as duas versões e junta:
+
+```python
+import anim3d as a
+print(a.antes_e_depois(inicio_s=3.0, fim_s=5.5))     # a linha varre a tela entre 3 s e 5,5 s
+```
+
+- cria a cena **"Antes"** (mesmos objetos e câmera) em **Workbench**: maquete cinza com sombras e contorno;
+  sem fumaça, sem chamas;
+- a cena principal continua em EEVEE (o **depois**);
+- o **compositor** junta as duas com uma **linha branca** que anda da esquerda para a direita, com os
+  rótulos ANTES/DEPOIS presos na câmera;
+- o som continua o mesmo; saída em `video/V8_antes_depois_reels.mp4`.
+
+Voltar ao vídeo normal: `a.antes_e_depois_desligar()`.
+Custo: cada quadro renderiza as duas cenas (o Workbench é bem rápido, uns 10% a mais de tempo).

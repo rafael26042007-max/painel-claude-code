@@ -84,7 +84,7 @@ Para o usuário ver: barra de espaço no Blender toca a animação.
 | Prontos | `girar_continuo(obj, eixo, voltas, inicio, periodo, sentido)` · `engrenar(motora, movida, dentes_motora, dentes_movida, eixo, periodo)` · `quicar(obj, altura, quiques, quadros_por_quique, chao)` · `orbita_camera(centro, raio, altura, inicio, periodo)` |
 | Motor | `cilindros_por_nome(angulos_moentes, bancos)` · `animar_motor(cilindros, virabrequim, centro, curso, entre_centros, voltas, quadros_por_volta)` · `conferir_motor(cilindros, ...)` |
 | Render | `render_quadro(caminho.png, quadro)` · `render_video(caminho.mp4, motor, largura, altura, amostras)` · `motor_render("EEVEE")` |
-| Vídeo vitrine | `video_vitrine_v8(formato="reels")` · `animar_motor_rpm(cilindros, segundos)` · `som_motor_v8(wav, segundos)` · `fumaca_escape(pontas, segundos)` · `animar_valvulas_v8()` · `conferir_valvulas_v8()` — receita 8 |
+| Vídeo vitrine | `video_vitrine_v8(formato="reels")` · `animar_motor_rpm(cilindros, segundos)` · `som_motor_v8(wav, segundos)` · `fumaca_escape(pontas, segundos)` · `animar_valvulas_v8()` · `conferir_valvulas_v8()` — receita 8 · `antes_e_depois()` — receita 9 |
 | Exportar | `exportar(caminho.fbx ou .glb, coleção_ou_lista)` · `salvar()` |
 
 ## Conceitos que evitam erro

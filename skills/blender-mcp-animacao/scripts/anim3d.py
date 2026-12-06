@@ -25,7 +25,7 @@ import math
 import bpy
 from mathutils import Matrix, Vector
 
-VERSAO = "1.4.1"
+VERSAO = "1.5"
 
 
 def mm(v):
@@ -943,6 +943,151 @@ def conferir_valvulas_v8(passo=3):
     return probs
 
 
+def _excluir_colecao(cena, nome, excluir=True):
+    """Liga/desliga uma coleção só nesta cena (exclude do View Layer), sem mexer nas outras cenas."""
+    def busca(lc):
+        if lc.collection.name == nome:
+            return lc
+        for f in lc.children:
+            r = busca(f)
+            if r:
+                return r
+    for vl in cena.view_layers:
+        lc = busca(vl.layer_collection)
+        if lc:
+            lc.exclude = excluir
+
+
+def _rotulo(nome, texto, cam, colecao, canto=(-1, 1), tamanho=0.055):
+    """Texto preso na câmera, no canto da imagem (ex.: ANTES / DEPOIS)."""
+    o = bpy.data.objects.get(nome)
+    if o is not None:
+        bpy.data.objects.remove(o, do_unlink=True)
+    cu = bpy.data.curves.new(nome, "FONT")
+    cu.body, cu.size, cu.extrude = texto, tamanho, 0.002
+    cu.align_x = "LEFT" if canto[0] < 0 else "RIGHT"
+    o = bpy.data.objects.new(nome, cu)
+    colecao.objects.link(o)
+    mat = bpy.data.materials.get("Rotulo_Branco") or bpy.data.materials.new("Rotulo_Branco")
+    mat.use_nodes = True
+    nt = mat.node_tree
+    nt.nodes.clear()
+    em = nt.nodes.new("ShaderNodeEmission")
+    em.inputs["Strength"].default_value = 3.0
+    sa = nt.nodes.new("ShaderNodeOutputMaterial")
+    nt.links.new(em.outputs["Emission"], sa.inputs["Surface"])
+    mat.diffuse_color = (1, 1, 1, 1)
+    o.data.materials.append(mat)
+    o.parent = cam
+    o.matrix_parent_inverse = Matrix.Identity(4)
+    # a 1 m da câmera; canto proporcional ao campo de visão (vertical 9:16)
+    larg = 1.0 * 18.0 / cam.data.lens * (9 / 16)
+    alt = 1.0 * 18.0 / cam.data.lens
+    o.location = (canto[0] * (larg - 0.04), canto[1] * (alt - 0.12), -1.0)
+    return o
+
+
+def antes_e_depois(inicio_s=3.0, fim_s=5.5, linha=True, rotulos=True, nome="V8_antes_depois"):
+    """
+    Vídeo ANTES × DEPOIS do render num Ctrl+F12 só:
+      • cria a cena "Antes" (mesmos objetos, ligada à cena principal) renderizada em WORKBENCH: maquete
+        cinza com sombras de cavidade e contorno — o "antes";
+      • a cena principal continua em EEVEE com materiais, luz, fumaça e chamas — o "depois";
+      • o COMPOSITOR junta as duas com uma LINHA BRANCA que varre a tela da esquerda para a direita entre
+        inicio_s e fim_s (antes à direita da linha, depois à esquerda), com os rótulos ANTES/DEPOIS;
+      • mesmo som, mesma câmera; saída em //video/<nome>_reels.mp4.
+    Rode DEPOIS do video_vitrine_v8. Para voltar ao vídeo normal: antes_e_depois_desligar().
+    """
+    import os
+    cena = bpy.context.scene
+    fps = cena.render.fps
+    q0, q1 = 1 + round(inicio_s * fps), 1 + round(fim_s * fps)
+    ant = bpy.data.scenes.get("Antes")
+    if ant is not None:
+        bpy.data.scenes.remove(ant)
+    ant = cena.copy()                     # mesma câmera e os mesmos objetos (coleções ligadas, não copiadas)
+    ant.name = "Antes"
+    ant.render.engine = "BLENDER_WORKBENCH"
+    sh = ant.display.shading
+    sh.light, sh.color_type = "STUDIO", "SINGLE"
+    sh.single_color = (0.78, 0.78, 0.76)
+    sh.show_cavity, sh.cavity_type = True, "BOTH"
+    sh.show_object_outline = True
+    sh.show_shadows = True
+    ant.render.use_motion_blur = False
+    if ant.sequence_editor:
+        ant.sequence_editor_clear()                        # o som fica só na cena principal
+    for nome_c in ("Fumaca", "Combustao", "Estudio"):
+        _excluir_colecao(ant, nome_c, True)
+    # rótulos: cada um numa coleção que só aparece na sua cena
+    cam = cena.camera
+    for cena_r, nome_col, texto, canto in ((ant, "Rotulo_Antes", "ANTES", (1, 1)), (cena, "Rotulo_Depois", "DEPOIS", (-1, 1))):
+        col = bpy.data.collections.get(nome_col) or bpy.data.collections.new(nome_col)
+        for c_ in (cena.collection, ant.collection):
+            if col.name in c_.children:
+                c_.children.unlink(col)
+        if rotulos:
+            cena_r.collection.children.link(col)
+            _rotulo(f"Texto_{texto.title()}", texto, cam, col, canto)
+    # compositor: depois (principal) | antes (Workbench), linha branca entre eles
+    ng = bpy.data.node_groups.get("Antes_Depois") or bpy.data.node_groups.new("Antes_Depois", "CompositorNodeTree")
+    ng.nodes.clear()
+    if not any(i.in_out == "OUTPUT" for i in ng.interface.items_tree):
+        ng.interface.new_socket("Image", in_out="OUTPUT", socket_type="NodeSocketColor")
+    N = ng.nodes.new
+    r_dep = N("CompositorNodeRLayers"); r_dep.scene = cena
+    r_ant = N("CompositorNodeRLayers"); r_ant.scene = ant
+    corte = N("CompositorNodeSplit")
+    corte.inputs["Rotation"].default_value = math.radians(90)
+    ng.links.new(r_dep.outputs["Image"], corte.inputs[2])
+    ng.links.new(r_ant.outputs["Image"], corte.inputs[3])
+    saida = N("NodeGroupOutput")
+    if linha:
+        mascara = N("CompositorNodeBoxMask")
+        mascara.inputs["Size"].default_value = (0.009, 2.0)
+        branco = N("CompositorNodeRGB")
+        branco.outputs[0].default_value = (1, 1, 1, 1)
+        sobre = N("CompositorNodeAlphaOver")
+        ng.links.new(corte.outputs["Image"], sobre.inputs["Background"])
+        ng.links.new(branco.outputs[0], sobre.inputs["Foreground"])
+        ng.links.new(mascara.outputs["Mask"], sobre.inputs["Factor"])
+        ng.links.new(sobre.outputs["Image"], saida.inputs[0])
+    else:
+        ng.links.new(corte.outputs["Image"], saida.inputs[0])
+    cena.compositing_node_group = ng
+    cena.render.use_compositing = True
+    # a linha anda da esquerda (tudo "antes") para a direita (tudo "depois")
+    for q, x in ((1, -0.02), (q0, -0.02), (q1, 1.02)):
+        corte.inputs["Position"].default_value = (x, 0.5)
+        corte.inputs["Position"].keyframe_insert("default_value", frame=q)
+        if linha:
+            mascara.inputs["Position"].default_value = (x, 0.5)
+            mascara.inputs["Position"].keyframe_insert("default_value", frame=q)
+    base = bpy.path.abspath("//video") if bpy.data.filepath else os.path.join(os.path.expanduser("~"), "video_v8")
+    os.makedirs(base, exist_ok=True)
+    cena.render.filepath = os.path.join(base, f"{nome}_reels.mp4")
+    return {"video": cena.render.filepath, "antes": f"{inicio_s}s → {fim_s}s", "cena_antes": ant.name}
+
+
+def antes_e_depois_desligar():
+    """Volta ao vídeo normal (sem a cena Antes e sem o compositor)."""
+    cena = bpy.context.scene
+    cena.render.use_compositing = False
+    cena.compositing_node_group = None
+    for n in ("Antes",):
+        if n in bpy.data.scenes:
+            bpy.data.scenes.remove(bpy.data.scenes[n])
+    for n in ("Rotulo_Depois", "Rotulo_Antes"):
+        col = bpy.data.collections.get(n)
+        if col:
+            for o in list(col.objects):
+                bpy.data.objects.remove(o, do_unlink=True)
+            bpy.data.collections.remove(col)
+    import os
+    cena.render.filepath = os.path.join(os.path.dirname(cena.render.filepath), "V8_biturbo_reels.mp4")
+    return "ok"
+
+
 # Roteiro da "pessoa filmando" (s, ângulo em volta do motor em graus, distância mm, altura mm).
 # Ângulo 0 = de frente; 90 = lado direito (B). Valores para o vídeo de 15 s (esticados para outra duração).
 ROTEIRO_MAO = [(0.0, 120, 2100, 780), (3.5, 60, 1900, 760), (6.0, 18, 1700, 720), (7.2, 2, 1500, 680),
@@ -1135,4 +1280,5 @@ MOTOR    cilindros_por_nome(angulos_moentes, bancos) · animar_motor(cilindros, 
 RENDER   render_quadro(caminho, quadro) · render_video(caminho.mp4, ...) · motor_render("EEVEE") · salvar()
 EXPORTAR exportar(caminho.fbx|.glb, colecao_ou_lista)   (1 clipe só — pronto para Unity/web)
 VÍDEO    video_vitrine_v8(formato="reels"|"horizontal", camera="mao"|"orbita") · camera_na_mao(alvo) · animar_motor_rpm(cilindros, segundos)
-         som_motor_v8(caminho.wav, segundos) · fumaca_escape(pontas, segundos)   (receita 8)"""
+         som_motor_v8(caminho.wav, segundos) · fumaca_escape(pontas, segundos)   (receita 8)
+ANTES×DEPOIS antes_e_depois(inicio_s, fim_s) · antes_e_depois_desligar()   (receita 9)"""
