@@ -25,7 +25,7 @@ import math
 import bpy
 from mathutils import Matrix, Vector
 
-VERSAO = "1.2"
+VERSAO = "1.3"
 
 
 def mm(v):
@@ -609,7 +609,23 @@ def som_motor_v8(caminho, segundos=15, perfil=PERFIL_SHOW, taxa=44100, semente=7
     # turbo: assobio que sobe com a rotação (só com o motor acelerado)
     carga = np.clip((rpm - 1500) / 4500, 0, 1)
     carga = np.convolve(carga, np.ones(int(0.25 * taxa)) / int(0.25 * taxa), mode="same")
-    turbo = 0.05 * carga * np.sin(2 * np.pi * np.cumsum(1800 + 5200 * carga) / taxa)
+    turbo = 0.08 * carga * (np.sin(2 * np.pi * np.cumsum(1800 + 5200 * carga) / taxa)
+                            + 0.4 * np.sin(2 * np.pi * np.cumsum(2 * (1800 + 5200 * carga)) / taxa))
+    # alívio do turbo quando tira o pé: "PSSSHH" (válvula de alívio) + "tu-tu-tu" (vibração do compressor)
+    alivio = np.zeros(n)
+    agudo = ruido - np.convolve(ruido, np.ones(6) / 6, mode="same")          # chiado agudo
+    grave = np.convolve(ruido, np.ones(40) / 40, mode="same") * 4.0           # sopro grave
+    for (ta, ra), (tb, rb) in zip(perfil, perfil[1:]):
+        if ra > 3000 and rb < ra * 0.6:                                       # tirou o pé depois de acelerar
+            i0 = int(ta * k * taxa)
+            dur = int(0.9 * taxa)
+            i1 = min(n, i0 + dur)
+            tt = np.arange(i1 - i0) / taxa
+            psss = np.clip(tt / 0.015, 0, 1) * np.exp(-tt / 0.32)
+            freq_tu = 19 - 9 * np.clip(tt / 0.7, 0, 1)                        # o "tu-tu-tu" vai ficando lento
+            tutu = (0.5 + 0.5 * np.sign(np.sin(2 * np.pi * np.cumsum(freq_tu) / taxa))) * np.exp(-tt / 0.45)
+            tutu *= np.clip((tt - 0.06) / 0.05, 0, 1)
+            alivio[i0:i1] += 0.55 * psss * agudo[i0:i1] + 0.35 * tutu * grave[i0:i1]
     # motor de arranque: zumbido + compressões sem explosão, antes da ignição
     arr = (~ligado) * (t > 0.05)
     arranque = arr * (0.08 * np.sin(2 * np.pi * np.cumsum(700 + 300 * np.clip(t / 0.4, 0, 1)) / taxa)
@@ -618,7 +634,7 @@ def som_motor_v8(caminho, segundos=15, perfil=PERFIL_SHOW, taxa=44100, semente=7
     # passa-baixa leve (tira o chiado) e saturação suave
     nucleo = np.hanning(9)
     sinal = np.convolve(sinal, nucleo / nucleo.sum(), mode="same")
-    sinal = np.tanh(1.6 * sinal)
+    sinal = np.tanh(1.6 * sinal) + alivio
     # estéreo: bancada A à esquerda, B à direita (explosões alternam)
     lado = np.where(idx % 2 == 0, 0.62, 0.38)
     esq = sinal * (0.6 + 0.4 * lado * ligado + (1 - ligado) * 0.2)

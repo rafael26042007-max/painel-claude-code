@@ -436,15 +436,20 @@ m.oficina_biturbo_v8()
 
 | Parte | Função | Coleção no V8 |
 |---|---|---|
-| Escape indo para os turbos | `detalhes_v8(turbo=True)` | Detalhes / Coletores |
+| Carcaça v2 (bloco com camisas aparentes e ressaltos, cabeçotes chanfrados com alojamento das velas, tampas fundidas com letreiro, cárter com poço) | `refazer_carcaca_v2()` · `letreiro_tampas()` | Bloco / Cabecotes / Tampas_Valvulas / Carter |
+| Escape indo para os turbos (com parafusos nas flanges) | `detalhes_v8(turbo=True)` | Detalhes / Coletores |
 | Distribuidor + 8 cabos de vela, correia + bomba d'água + alternador, motor de arranque, filtro de óleo | `perifericos_v8()` | Perifericos |
 | Radiador, mangueiras, termostato, ventoinha | `radiador_v8()` | Radiador |
 | Sino com embreagem, caixa cortada, eixos e 5 pares de engrenagens | `cambio_v8()` | Transmissao (tampa em Carcaca_Frente) |
 | Biturbo na frente (estilo Banks), intercooler em cima, downpipes e ponteiras | `turbos_v8()` | Turbos |
-| Oficina: piso, paredes, luzes, bancada, armário, estante, pneus, tambor, cavalete com rodinhas | `oficina()` | Oficina (fora do V8) |
+| Oficina realista: paredes de bloco, porta de enrolar, vigas, elevador, guincho de motor, compressor, extintor, faixas no chão, bancada, armário, estante, pneus, tambor, cavalete com mãos-francesas e rodízios | `oficina()` | Oficina (fora do V8) |
 
 O que gira, e como: polias, ventoinha, engrenagens, eixos e rotores dos turbos usam `girar_com(obj, razao)`
 (DRIVER na rotação do virabrequim). Engrenagens: razão = −dentes_motora/dentes_movida, e a fase é acertada
 por `_engrenagem_em_fase` (dente de uma no vão da outra). Embreagem, polia e volante são filhos do virabrequim.
 
 Esperado: `[encostos] … 0 encosto(s) → OK`. A oficina esconde a coleção Estudio (luz da receita 9).
+
+Dica de boolean (aprendida aqui): peças com faces no MESMO plano (fundo da carcaça = fundo do trilho, topo do
+gomo = deck) deixam arestas abertas. Afaste 0,3–0,6 mm. Para muitas uniões, `_resolver` junta tudo e faz um
+boolean só com auto-interseção.
