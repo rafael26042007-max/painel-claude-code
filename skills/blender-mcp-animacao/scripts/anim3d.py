@@ -25,7 +25,7 @@ import math
 import bpy
 from mathutils import Matrix, Vector
 
-VERSAO = "1.0.1"
+VERSAO = "1.2"
 
 
 def mm(v):
@@ -505,7 +505,450 @@ def salvar():
 
 
 # ============================================================
-# 7. AJUDA
+# 7. VÍDEO VITRINE DO V8: rotação variável, som, fumaça, câmera, Reels
+# ============================================================
+# Perfil de rotação de um "show" de 15 s (tempo em segundos, rpm). É esticado/encolhido
+# para a duração pedida. A partida (0–1,1 s) é o motor de arranque girando devagar.
+PERFIL_SHOW = [(0.0, 0.0), (0.15, 200.0), (1.0, 230.0), (1.15, 650.0), (1.5, 1900.0), (2.2, 1150.0), (3.0, 860.0),
+               (6.0, 870.0), (6.35, 4300.0), (6.9, 1500.0), (7.6, 870.0), (9.4, 880.0), (10.3, 6300.0),
+               (11.0, 6300.0), (11.8, 1600.0), (12.6, 870.0), (15.0, 860.0)]
+IGNICAO_S = 1.1          # segundo em que o motor "pega" (no perfil de 15 s)
+
+
+def _rpm_em(t, perfil, segundos):
+    """rpm no instante t (s), com o perfil esticado para 'segundos'."""
+    k = segundos / perfil[-1][0]
+    pts = [(a * k, b) for a, b in perfil]
+    if t <= pts[0][0]:
+        return pts[0][1]
+    for (t0, r0), (t1, r1) in zip(pts, pts[1:]):
+        if t <= t1:
+            u = (t - t0) / (t1 - t0)
+            u = u * u * (3 - 2 * u)                     # suave (sem quina)
+            return r0 + (r1 - r0) * u
+    return pts[-1][1]
+
+
+def voltas_visuais(rpm):
+    """Velocidade que APARECE no vídeo (voltas por segundo). O motor real a 6000 rpm daria 100 voltas/s:
+    a 30 quadros/s isso vira borrão ou parece girar ao contrário. Aqui a rotação é "câmera lenta"
+    proporcional (raiz), com o som na rotação de verdade."""
+    return 0.0 if rpm <= 0 else 1.2 * math.sqrt(rpm / 850.0)
+
+
+def animar_motor_rpm(cilindros, segundos=15, fps=30, perfil=PERFIL_SHOW, virabrequim="Virabrequim",
+                     centro=(0, 0, 150), curso=86, entre_centros=145, inicio=1, sentido=1):
+    """
+    Igual ao animar_motor, mas com a VELOCIDADE variando segundo o perfil de rpm (acelera, volta à marcha
+    lenta...). Grava uma chave por quadro em todas as peças. Polias, ventoinha, engrenagens e turbos que
+    seguem o virabrequim por driver acompanham sozinhos.
+    """
+    vira = obj(virabrequim)
+    limpar_animacao([vira] + [n for c in cilindros for n in c["pecas"]] + [c["biela"] for c in cilindros])
+    vira.rotation_mode = "XYZ"
+    vira.rotation_euler = (0, 0, 0)
+    bpy.context.view_layer.update()
+    _origem_no_eixo(vira, centro)
+    C0 = Vector(centro)
+    r = curso / 2
+    total = int(round(segundos * fps))
+    giro = 0.0
+    for f in range(total + 1):
+        q = inicio + f
+        if f:
+            t = (f - 0.5) / fps
+            giro += sentido * 360.0 * voltas_visuais(_rpm_em(t, perfil, segundos)) / fps
+        chave(vira, q, rot=(0, giro, 0))
+        for c in cilindros:
+            C = C0.copy()
+            C.y = c["y"]
+            M = C + _direcao(c["angulo_moente"] + giro) * r
+            pino, ang_b = _pino_e_biela(C, M, c["angulo_cilindro"], entre_centros)
+            for n in c["pecas"]:
+                chave(n, q, local=tuple(pino), rot=(0, c["angulo_cilindro"], 0))
+            chave(c["biela"], q, local=tuple(pino), rot=(0, ang_b, 0))
+    todos = [vira] + [obj(n) for c in cilindros for n in c["pecas"]] + [obj(c["biela"]) for c in cilindros]
+    interpolacao(todos, "LINEAR")
+    quadro(inicio)
+    return {"quadros": total, "voltas_no_video": round(giro / 360.0, 1)}
+
+
+def som_motor_v8(caminho, segundos=15, perfil=PERFIL_SHOW, taxa=44100, semente=7):
+    """
+    SINTETIZA o som de um V8 virabrequim plano (o deste motor) seguindo o perfil de rpm e grava um WAV
+    estéreo. Sem arquivo de fora: estouros de escape a cada explosão (4 por volta), ronco grave,
+    zumbido do turbo que sobe com a rotação, e motor de arranque no começo.
+    """
+    import wave
+    import numpy as np
+    rng = np.random.default_rng(semente)
+    n = int(segundos * taxa)
+    t = np.arange(n) / taxa
+    k = segundos / perfil[-1][0]
+    tp = np.array([a * k for a, _ in perfil])
+    rp = np.array([b for _, b in perfil])
+    rpm = np.interp(t, tp, rp)
+    nucleo = np.hanning(int(0.08 * taxa))
+    rpm = np.convolve(rpm, nucleo / nucleo.sum(), mode="same")      # suaviza as rampas
+    t_ign = IGNICAO_S * k
+    ligado = t >= t_ign
+    # --- explosões: 4 por volta (V8 = 8 cilindros a cada 2 voltas) -----------------------------
+    f_exp = np.maximum(rpm, 1.0) / 60.0 * 4.0
+    fase = np.cumsum(f_exp) / taxa
+    idx = np.floor(fase).astype(np.int64)
+    tau = (fase - idx) / f_exp                                        # s desde a última explosão
+    amp_cil = np.array([1.0, 0.82, 0.95, 0.78, 0.98, 0.86, 0.9, 0.8])
+    amp = amp_cil[idx % 8] * (0.85 + 0.3 * rng.random(idx.max() + 2)[idx])
+    decai = 55.0 + rpm * 0.018
+    ruido = rng.standard_normal(n)
+    ruido_g = np.convolve(ruido, np.ones(12) / 12, mode="same")        # ruído mais grave
+    estouro = np.exp(-tau * decai) * (np.sin(2 * np.pi * (70 + rpm * 0.012) * tau) * 0.7 + ruido_g * 2.2)
+    escape = estouro * amp * ligado
+    # ronco grave contínuo
+    ronco = 0.25 * np.sin(2 * np.pi * np.cumsum(f_exp / 2) / taxa) * ligado
+    # turbo: assobio que sobe com a rotação (só com o motor acelerado)
+    carga = np.clip((rpm - 1500) / 4500, 0, 1)
+    carga = np.convolve(carga, np.ones(int(0.25 * taxa)) / int(0.25 * taxa), mode="same")
+    turbo = 0.05 * carga * np.sin(2 * np.pi * np.cumsum(1800 + 5200 * carga) / taxa)
+    # motor de arranque: zumbido + compressões sem explosão, antes da ignição
+    arr = (~ligado) * (t > 0.05)
+    arranque = arr * (0.08 * np.sin(2 * np.pi * np.cumsum(700 + 300 * np.clip(t / 0.4, 0, 1)) / taxa)
+                      + 0.35 * np.exp(-tau * 30) * np.sin(2 * np.pi * 45 * tau))
+    sinal = escape + ronco + turbo + arranque
+    # passa-baixa leve (tira o chiado) e saturação suave
+    nucleo = np.hanning(9)
+    sinal = np.convolve(sinal, nucleo / nucleo.sum(), mode="same")
+    sinal = np.tanh(1.6 * sinal)
+    # estéreo: bancada A à esquerda, B à direita (explosões alternam)
+    lado = np.where(idx % 2 == 0, 0.62, 0.38)
+    esq = sinal * (0.6 + 0.4 * lado * ligado + (1 - ligado) * 0.2)
+    dir_ = sinal * (0.6 + 0.4 * (1 - lado) * ligado + (1 - ligado) * 0.2)
+    est = np.stack([esq, dir_], axis=1)
+    rampa = int(0.05 * taxa)
+    est[:rampa] *= np.linspace(0, 1, rampa)[:, None]
+    est[-int(0.4 * taxa):] *= np.linspace(1, 0, int(0.4 * taxa))[:, None]
+    est = est / (np.abs(est).max() + 1e-9) * 0.89
+    dados = (est * 32767).astype("<i2").tobytes()
+    import os
+    os.makedirs(os.path.dirname(caminho) or ".", exist_ok=True)
+    with wave.open(caminho, "wb") as w:
+        w.setnchannels(2)
+        w.setsampwidth(2)
+        w.setframerate(taxa)
+        w.writeframes(dados)
+    return caminho
+
+
+def _nos_fumaca(mat, fps):
+    """Material de volume da fumaça: ruído que corre para trás e sobe, mais fraco na ponta."""
+    mat.use_nodes = True
+    nt = mat.node_tree
+    nt.nodes.clear()
+    N = nt.nodes.new
+    saida = N("ShaderNodeOutputMaterial")
+    vol = N("ShaderNodeVolumePrincipled")
+    vol.inputs["Color"].default_value = (0.82, 0.82, 0.84, 1.0)
+    vol.inputs["Anisotropy"].default_value = 0.3
+    nt.links.new(vol.outputs["Volume"], saida.inputs["Volume"])
+    coord = N("ShaderNodeTexCoord")
+    mapa = N("ShaderNodeMapping")
+    nt.links.new(coord.outputs["Object"], mapa.inputs["Vector"])
+    # o ruído "anda" com o tempo (driver no quadro): parece fumaça saindo
+    fc = mapa.inputs["Location"].driver_add("default_value", 1)
+    fc.driver.expression = f"-frame/{fps}*0.9"
+    fcz = mapa.inputs["Location"].driver_add("default_value", 2)
+    fcz.driver.expression = f"-frame/{fps}*0.25"
+    ruido = N("ShaderNodeTexNoise")
+    ruido.noise_dimensions = "4D"
+    ruido.inputs["Scale"].default_value = 9.0
+    ruido.inputs["Detail"].default_value = 4.0
+    ruido.inputs["Roughness"].default_value = 0.6
+    fw = ruido.inputs["W"].driver_add("default_value")
+    fw.driver.expression = f"frame/{fps}*0.6"
+    nt.links.new(mapa.outputs["Vector"], ruido.inputs["Vector"])
+    rampa = N("ShaderNodeMapRange")
+    rampa.inputs["From Min"].default_value, rampa.inputs["From Max"].default_value = 0.38, 0.66
+    nt.links.new(ruido.outputs["Fac"], rampa.inputs["Value"])
+    # some com a distância da ponta (comprimento do vetor das coordenadas do objeto)
+    dist = N("ShaderNodeVectorMath")
+    dist.operation = "LENGTH"
+    nt.links.new(coord.outputs["Object"], dist.inputs[0])
+    some = N("ShaderNodeMapRange")
+    some.inputs["From Min"].default_value, some.inputs["From Max"].default_value = 0.05, 0.75
+    some.inputs["To Min"].default_value, some.inputs["To Max"].default_value = 1.0, 0.0
+    nt.links.new(dist.outputs["Value"], some.inputs["Value"])
+    m1 = N("ShaderNodeMath")
+    m1.operation = "MULTIPLY"
+    nt.links.new(rampa.outputs["Result"], m1.inputs[0])
+    nt.links.new(some.outputs["Result"], m1.inputs[1])
+    forca = N("ShaderNodeValue")
+    forca.name = forca.label = "Forca_Fumaca"
+    m2 = N("ShaderNodeMath")
+    m2.operation = "MULTIPLY"
+    nt.links.new(m1.outputs["Value"], m2.inputs[0])
+    nt.links.new(forca.outputs["Value"], m2.inputs[1])
+    nt.links.new(m2.outputs["Value"], vol.inputs["Density"])
+    return forca
+
+
+def fumaca_escape(pontas, segundos=15, fps=30, perfil=PERFIL_SHOW, direcao=(0, 1, 0), col="Fumaca", inicio=1):
+    """
+    Fumaça saindo de cada ponta de escape (lista de (x, y, z) mm): um "funil" de volume que vai para
+    'direcao', sobe e se abre, com ruído animado. A quantidade de fumaça segue o perfil de rpm
+    (baforada forte quando o motor pega e quando acelera). Leve: não precisa simular nem assar.
+    """
+    c = bpy.data.collections.get(col) or bpy.data.collections.new(col)
+    if c.name not in bpy.context.scene.collection.children:
+        bpy.context.scene.collection.children.link(c)
+    for o in list(c.objects):
+        dados = o.data
+        bpy.data.objects.remove(o, do_unlink=True)
+        if dados is not None and dados.users == 0:
+            bpy.data.meshes.remove(dados)
+    mat = bpy.data.materials.get("Fumaca_Escape") or bpy.data.materials.new("Fumaca_Escape")
+    forca = _nos_fumaca(mat, fps)
+    d = Vector(direcao).normalized()
+    sobe = Vector((0, 0, 1))
+    feitos = []
+    for i, p in enumerate(pontas):
+        cu = bpy.data.curves.new(f"_pluma{i}", "CURVE")
+        cu.dimensions = "3D"
+        cu.bevel_mode, cu.bevel_depth, cu.bevel_resolution, cu.use_fill_caps = "ROUND", 0.028, 3, True
+        cu.resolution_u = 8
+        sp = cu.splines.new("BEZIER")
+        trilha = [(0, 0, 1.0), (130, 10, 1.6), (320, 60, 2.8), (520, 170, 4.4), (720, 340, 6.0)]
+        sp.bezier_points.add(len(trilha) - 1)
+        for bp, (adiante, alto, raio) in zip(sp.bezier_points, trilha):
+            bp.co = d * mm(adiante) + sobe * mm(alto)
+            bp.radius = raio
+            bp.handle_left_type = bp.handle_right_type = "AUTO"
+        tmp = bpy.data.objects.new("_pluma", cu)
+        c.objects.link(tmp)
+        dg = bpy.context.evaluated_depsgraph_get()
+        dg.update()
+        malha = bpy.data.meshes.new_from_object(tmp.evaluated_get(dg), depsgraph=dg)
+        bpy.data.objects.remove(tmp, do_unlink=True)
+        bpy.data.curves.remove(cu)
+        o = bpy.data.objects.new(f"Fumaca_{i + 1}", malha)
+        c.objects.link(o)
+        o.location = _vec_mm(p)
+        o.data.materials.append(mat)
+        feitos.append(o.name)
+    # quantidade de fumaça no tempo: 0 antes de pegar, baforada na partida, mais quando acelera
+    total = int(round(segundos * fps))
+    k = segundos / perfil[-1][0]
+    for f in range(0, total + 1, 3):
+        t = f / fps
+        rpm = _rpm_em(t, perfil, segundos)
+        if t < IGNICAO_S * k:
+            v = 0.0
+        else:
+            dt = t - IGNICAO_S * k
+            v = 22.0 + 90.0 * math.exp(-dt / 0.7) + 50.0 * max(0.0, (rpm - 900) / 5400)
+        forca.outputs[0].default_value = v
+        forca.outputs[0].keyframe_insert("default_value", frame=inicio + f)
+    return feitos
+
+
+def _tirar_chaves_visibilidade(o):
+    ad = o.animation_data
+    if ad is None or ad.action is None:
+        return
+    act = ad.action
+    if hasattr(act, "layers"):
+        slot = getattr(ad, "action_slot", None)
+        for camada in act.layers:
+            for faixa in camada.strips:
+                cb = faixa.channelbag(slot) if slot is not None else None
+                if cb is not None:
+                    for fc in [f for f in cb.fcurves if f.data_path.startswith("hide_")]:
+                        cb.fcurves.remove(fc)
+    else:
+        for fc in [f for f in act.fcurves if f.data_path.startswith("hide_")]:
+            act.fcurves.remove(fc)
+
+
+def _chave_visivel(o, quadro_n, visivel):
+    o.hide_render = not visivel
+    o.hide_viewport = not visivel
+    o.keyframe_insert("hide_render", frame=quadro_n)
+    o.keyframe_insert("hide_viewport", frame=quadro_n)
+
+
+# Roteiro da "pessoa filmando" (s, ângulo em volta do motor em graus, distância mm, altura mm).
+# Ângulo 0 = de frente; 90 = lado direito (B). Valores para o vídeo de 15 s (esticados para outra duração).
+ROTEIRO_MAO = [(0.0, 120, 2100, 780), (3.5, 60, 1900, 760), (6.0, 18, 1700, 720), (7.2, 2, 1500, 680),
+               (8.6, -6, 1250, 620), (11.0, -16, 1220, 610), (12.4, -45, 1600, 700), (15.0, -100, 2100, 780)]
+ABRE_FECHA_MAO = (7.4, 12.0)          # segundos em que a frente some e volta (câmera de frente)
+
+
+def camera_na_mao(alvo=(0, 400, 120), roteiro=ROTEIRO_MAO, segundos=15, fps=30, lente=26, tremor=1.0,
+                  passo_s=0.55, fstop=4.0):
+    """
+    Câmera de "pessoa filmando com o celular": anda em volta do 'alvo' seguindo o roteiro (para, chega
+    perto, se afasta), com TREMOR de mão (ruído na rotação), balanço do PASSO (sobe e desce) e foco no
+    motor (fundo levemente desfocado). Hierarquia: Mao_Pivo (gira em Z) → Mao_Base (distância/altura,
+    mira no Mao_Alvo) → câmera (só o tremor). Rodar de novo refaz.
+    """
+    cena = bpy.context.scene
+    k = segundos / roteiro[-1][0]
+
+    def vazio(nome):
+        o = bpy.data.objects.get(nome) or bpy.data.objects.new(nome, None)
+        if o.name not in cena.collection.objects:
+            cena.collection.objects.link(o)
+        o.animation_data_clear()
+        o.constraints.clear()
+        o.parent = None
+        return o
+    piv, base, mira = vazio("Mao_Pivo"), vazio("Mao_Base"), vazio("Mao_Alvo")
+    piv.location = mira.location = _vec_mm(alvo)
+    base.parent = piv
+    base.matrix_parent_inverse = Matrix.Identity(4)
+    tr = base.constraints.new("TRACK_TO")
+    tr.target, tr.track_axis, tr.up_axis = mira, "TRACK_NEGATIVE_Z", "UP_Y"
+    for t, ang, dist, alt in roteiro:
+        q = 1 + round(t * k * fps)
+        chave(piv, q, rot=(0, 0, ang))
+        chave(base, q, local=(0, -dist, alt))
+    interpolacao([piv, base], "BEZIER")
+    # a mira também passeia um pouco (a pessoa não aponta sempre no mesmo ponto)
+    for i, (dx, dz) in enumerate(((0, 0), (40, 20), (-20, 60), (10, 10), (-30, -10))):
+        chave(mira, 1 + round(i / 4 * segundos * fps), local=(alvo[0] + dx, alvo[1] - dx, alvo[2] + dz))
+    interpolacao(mira, "BEZIER")
+    cam = cena.camera
+    if cam is None:
+        cam = bpy.data.objects.new("Camera", bpy.data.cameras.new("Camera"))
+        cena.collection.objects.link(cam)
+        cena.camera = cam
+    cam.animation_data_clear()
+    cam.constraints.clear()
+    cam.parent = base
+    cam.matrix_parent_inverse = Matrix.Identity(4)
+    cam.location = (0, 0, 0)
+    cam.rotation_euler = (0, 0, 0)
+    cam.data.lens, cam.data.clip_start = lente, 0.01
+    cam.data.dof.use_dof = True
+    cam.data.dof.focus_object = mira
+    cam.data.dof.aperture_fstop = fstop
+    # tremor: ruído na rotação (graus pequenos) e na posição; passo: seno na altura
+    cam.keyframe_insert("rotation_euler", frame=1)
+    cam.keyframe_insert("location", frame=1)
+    for fc in curvas(cam):
+        if fc.data_path == "rotation_euler":
+            md = fc.modifiers.new("NOISE")
+            md.scale, md.strength = 16, (0.016 if fc.array_index < 2 else 0.008) * tremor
+            md.phase = 7 + 11 * fc.array_index
+        elif fc.data_path == "location":
+            md = fc.modifiers.new("NOISE")
+            md.scale, md.strength = 24, 0.006 * tremor
+            md.phase = 3 + 5 * fc.array_index
+            if fc.array_index == 1:                    # eixo "para cima" da câmera: balanço do passo
+                g = fc.modifiers.new("FNGENERATOR")
+                g.function_type, g.use_additive = "SIN", True
+                g.amplitude = 0.0035 * tremor
+                g.phase_multiplier = 2 * math.pi / (passo_s * fps)
+    return cam
+
+
+def video_vitrine_v8(formato="reels", segundos=15, fps=30, pasta="//video", nome="V8_biturbo", camera="mao",
+                     alvo=(0, 400, 60), raio=None, altura=None, lente=30, abrir=True, amostras=32,
+                     esconder_ao_abrir=("Carcaca_Frente", "Radiador"),
+                     pecas_frente=("Polia", "Polia_Bomba", "Polia_Alternador", "Correia", "Bomba_Agua", "Alternador")):
+    """
+    Prepara o VÍDEO VITRINE (não renderiza — quem renderiza é você, com Ctrl+F12, depois de fechar o Ollama):
+      • motor com rotação de show: partida, marcha lenta, duas aceleradas (animar_motor_rpm);
+      • camera="mao": pessoa filmando com o celular (anda, para, chega perto, treme) — camera_na_mao;
+        camera="orbita": UMA volta completa perfeita (começa e termina igual: bom para repetir);
+      • quando a câmera passa pela frente, a carcaça da frente, o radiador e a correia somem (corte) e
+        aparecem pistões, bielas, virabrequim e as engrenagens do câmbio;
+      • fumaça saindo das ponteiras (Ponteira_A/B dos turbos) e SOM de V8 sincronizado (WAV no sequenciador);
+      • saída MP4 H.264 + AAC. formato="reels" (1080×1920, vertical) ou "horizontal" (1920×1080).
+    Devolve um resumo com o caminho do vídeo e o tempo estimado.
+    """
+    cena = bpy.context.scene
+    total = int(round(segundos * fps))
+    cena.render.fps = fps
+    cena.frame_start, cena.frame_end = 1, total
+    # motor
+    angs = [0, 180, 180, 0]
+    info = animar_motor_rpm(cilindros_por_nome(angs), segundos, fps)
+    vertical = formato == "reels"
+    if camera == "mao":
+        cam = camera_na_mao(alvo=(alvo[0], alvo[1], alvo[2] + 60), segundos=segundos, fps=fps,
+                            lente=26 if vertical else 24)
+        k_ = segundos / ROTEIRO_MAO[-1][0]
+        q_abre, q_fecha = (1 + round(s_ * k_ * fps) for s_ in ABRE_FECHA_MAO)
+    else:
+        # câmera: uma volta, começando pelo lado direito; o corte acontece com a câmera na frente
+        raio = raio or (2300 if vertical else 1900)
+        altura = altura or (900 if vertical else 700)
+        cam = orbita_camera(centro=alvo, raio=raio, altura=altura, inicio=1, periodo=total, lente=lente)
+        piv = obj("Orbita_Pivo")
+        piv.rotation_euler = (0, 0, math.radians(90))
+        limpar_animacao(piv)
+        chave(piv, 1, rot=(0, 0, 90))
+        chave(piv, total + 1, rot=(0, 0, 450))
+        interpolacao(piv, "LINEAR")
+        # corte quando a câmera está entre -60° e +60° da frente (pivô de 300° a 420°)
+        q_abre = 1 + int(total * (300 - 90) / 360)
+        q_fecha = 1 + int(total * (420 - 90) / 360)
+    cam.data.sensor_fit = "AUTO"
+    if abrir:
+        objs = [o for nome_c in esconder_ao_abrir if nome_c in bpy.data.collections
+                for o in bpy.data.collections[nome_c].all_objects]
+        objs += [bpy.data.objects[n] for n in pecas_frente if n in bpy.data.objects]
+        for o in objs:
+            _tirar_chaves_visibilidade(o)          # rodar de novo não acumula chaves velhas
+            _chave_visivel(o, 1, True)
+            _chave_visivel(o, q_abre, False)
+            _chave_visivel(o, q_fecha, True)
+            for fc in curvas(o):
+                if fc.data_path in ("hide_render", "hide_viewport"):
+                    for k_ in fc.keyframe_points:
+                        k_.interpolation = "CONSTANT"
+    # fumaça nas ponteiras dos turbos
+    pontas = [tuple(o["ponta_escape"]) for o in bpy.data.objects if "ponta_escape" in o.keys()]
+    fumaca_escape(pontas, segundos, fps)
+    # som
+    import os
+    base = bpy.path.abspath(pasta) if bpy.data.filepath else os.path.join(os.path.expanduser("~"), "video_v8")
+    os.makedirs(base, exist_ok=True)
+    wav = som_motor_v8(os.path.join(base, f"{nome}_som.wav"), segundos)
+    se = cena.sequence_editor or cena.sequence_editor_create()
+    for s_ in [s_ for s_ in se.strips if s_.name.startswith("Som_V8")]:
+        se.strips.remove(s_)
+    se.strips.new_sound("Som_V8", wav, channel=1, frame_start=1)
+    # render: EEVEE, desfoque de movimento, volumes, MP4 com áudio
+    motor_render("EEVEE")
+    ee = cena.eevee
+    for attr, val in (("taa_render_samples", amostras), ("use_raytracing", True), ("volumetric_tile_size", "8"),
+                      ("volumetric_samples", 64), ("volumetric_end", 30.0)):
+        if hasattr(ee, attr):
+            setattr(ee, attr, val)
+    cena.render.use_motion_blur = True
+    if hasattr(cena.render, "motion_blur_shutter"):
+        cena.render.motion_blur_shutter = 0.5
+    w_, h_ = (1080, 1920) if vertical else (1920, 1080)
+    cena.render.resolution_x, cena.render.resolution_y, cena.render.resolution_percentage = w_, h_, 100
+    ims = cena.render.image_settings
+    if "media_type" in ims.bl_rna.properties:
+        ims.media_type = "VIDEO"
+    else:
+        ims.file_format = "FFMPEG"
+    ff = cena.render.ffmpeg
+    ff.format, ff.codec, ff.constant_rate_factor = "MPEG4", "H264", "HIGH"
+    ff.audio_codec, ff.audio_bitrate, ff.audio_channels, ff.audio_mixrate = "AAC", 192, "STEREO", 44100
+    video = os.path.join(base, f"{nome}_{formato}.mp4")
+    cena.render.filepath = video
+    cena.render.use_sequencer = False          # o sequenciador só tem som: a imagem vem da cena 3D
+    quadro(1)
+    return {"video": video, "som": wav, "quadros": total, "fps": fps, "resolucao": f"{w_}x{h_}",
+            "motor": info, "estimativa": f"~{total * 1.5 / 60:.0f}–{total * 3 / 60:.0f} min no EEVEE"}
+
+
+# ============================================================
+# 8. AJUDA
 # ============================================================
 def ajuda():
     return f"""anim3d {VERSAO} carregado. Posições em MM, ângulos em GRAUS, tempo em QUADROS.
@@ -516,4 +959,6 @@ PRONTOS  girar_continuo(obj, eixo, voltas, inicio, periodo) · engrenar(motora, 
          quicar(obj, altura, quiques) · orbita_camera(centro, raio, altura, inicio, periodo)
 MOTOR    cilindros_por_nome(angulos_moentes, bancos) · animar_motor(cilindros, ...) · conferir_motor(cilindros, ...)
 RENDER   render_quadro(caminho, quadro) · render_video(caminho.mp4, ...) · motor_render("EEVEE") · salvar()
-EXPORTAR exportar(caminho.fbx|.glb, colecao_ou_lista)   (1 clipe só — pronto para Unity/web)"""
+EXPORTAR exportar(caminho.fbx|.glb, colecao_ou_lista)   (1 clipe só — pronto para Unity/web)
+VÍDEO    video_vitrine_v8(formato="reels"|"horizontal", camera="mao"|"orbita") · camera_na_mao(alvo) · animar_motor_rpm(cilindros, segundos)
+         som_motor_v8(caminho.wav, segundos) · fumaca_escape(pontas, segundos)   (receita 8)"""

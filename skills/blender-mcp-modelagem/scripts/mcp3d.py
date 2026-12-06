@@ -27,7 +27,7 @@ import bmesh
 import bpy
 from mathutils import Matrix, Vector
 
-VERSAO = "1.4"
+VERSAO = "1.5"
 
 
 def mm(valor):
@@ -1049,7 +1049,7 @@ def encostos(moveis, fixos, quadros=None):
     saida = [(a, b, qs) for (a, b), qs in achados.items()]
     print(f"[encostos] {len(mov)} móveis × {len(fix)} fixos em {len(lista_q)} quadro(s): {len(saida)} encosto(s)"
           + (" → OK" if not saida else " → VERIFICAR"))
-    for a, b, qs in saida[:10]:
+    for a, b, qs in saida[:30]:
         print(f"   {a} × {b} nos quadros {qs[:8]}")
     return saida
 
@@ -1152,7 +1152,7 @@ def _anel_escalonado(col, y_ini, y_fim, centro_xz, camadas):
 def detalhes_v8(col_tras="Detalhes", col_coletores="Coletores", col_frente="Carcaca_Frente", dentro_de="V8",
                 ys_a=(11, 111, 211, 311), ys_b=(35, 135, 235, 335), centro=(0, 0, 150), angulo_banco=45,
                 diametro=86, deck=222, parede=9, raio_carcaca=95, altura_cabecote=55, altura_tampa=38,
-                ate_y=173, virabrequim="Virabrequim", col_girando="Virabrequim"):
+                ate_y=173, virabrequim="Virabrequim", col_girando="Virabrequim", turbo=False):
     """
     Detalhes de render e peças que faltavam no V8 (mesmas medidas das receitas 7 e 8):
       • juntas do cabeçote, flange + 8 parafusos de cada lado da tampa, aletas e tampa de óleo;
@@ -1225,7 +1225,7 @@ def detalhes_v8(col_tras="Detalhes", col_coletores="Coletores", col_frente="Carc
             if sinal > 0:
                 pts.reverse()
             nerv.append(perfil_extrudado(_u("_nervura"), pts, 8, centro=(0, yy, 0), plano="XZ", col=ct))
-        for yy in (ym - 62, ym + 38, ym + 138):
+        for yy in ((ym - 62, ym + 38, ym + 138) if sinal < 0 else (ym + 38, ym + 138)):   # lado B: filtro de óleo
             selos.append(cilindro(_u("_selo"), 30, 3, centro=(xb + sinal * 0.5, yy, z_trilho + 70), eixo="X",
                                   segmentos=40, col=ct))
     guarda("Nervuras_Bloco", nerv, ct)
@@ -1279,8 +1279,12 @@ def detalhes_v8(col_tras="Detalhes", col_coletores="Coletores", col_frente="Carc
             pts = [tuple(p0), tuple(p1), (xs, yy, cz + 55), (xs, yy, cz + 22)]
             pecas.append(tubo_curvo(_u("_cano"), pts, 38, col=cc))
         ymin, ymax = min(ys), max(ys)
-        pecas.append(tubo_curvo(_u("_coletor"), [(xs, ymin - 22, cz + 15), (xs, ymax, cz + 15),
-                                             (xs, y1 + 10, cz - 5), (xs, y1 + 90, cz - 40)], 54, col=cc))
+        if turbo:      # corre para a FRENTE e entra na turbina (turbos_v8: turbos na frente, estilo Banks)
+            fim_col = [(xs, ymax + 22, cz + 15), (xs, ymin, cz + 15), (xs + fora * 12, ymin - 40, cz + 20),
+                       (xs + fora * 14, ymin - 55, cz + 25)]
+        else:          # sai por trás, para baixo
+            fim_col = [(xs, ymin - 22, cz + 15), (xs, ymax, cz + 15), (xs, y1 + 10, cz - 5), (xs, y1 + 90, cz - 40)]
+        pecas.append(tubo_curvo(_u("_coletor"), fim_col, 54, col=cc))
         guarda(f"Escape_{letra}", pecas, cc)
 
     # --- admissão: plenum no meio do V + 8 dutos + corpo de borboleta na frente ------------
@@ -1375,6 +1379,26 @@ MATERIAIS_RENDER = {
     "latao":            ((0.91, 0.78, 0.42), 1.0, 0.30, 0.06, 0.02, 300, 0.0, None),
     "borracha":         ((0.015, 0.015, 0.015), 0.0, 0.75, 0.08, 0.05, 600, 0.0, None),
     "junta":            ((0.05, 0.05, 0.055), 0.2, 0.55, 0.10, 0.10, 800, 0.0, None),
+    "silicone_azul":    ((0.02, 0.07, 0.40), 0.0, 0.45, 0.06, 0.02, 400, 0.3, None),
+    "tinta_azul":       ((0.03, 0.12, 0.45), 0.0, 0.38, 0.08, 0.04, 250, 0.6, None),
+    "tinta_amarela":    ((0.85, 0.55, 0.02), 0.0, 0.40, 0.08, 0.04, 250, 0.5, None),
+    "tinta_verde":      ((0.08, 0.22, 0.12), 0.0, 0.55, 0.10, 0.05, 150, 0.0, None),
+    "tinta_branca":     ((0.80, 0.80, 0.78), 0.0, 0.45, 0.06, 0.02, 150, 0.0, None),
+    "parede_clara":     ((0.62, 0.62, 0.58), 0.0, 0.85, 0.08, 0.15, 60, 0.0, (0.45, 0.44, 0.40)),
+    "concreto":         ((0.36, 0.35, 0.33), 0.0, 0.70, 0.15, 0.25, 90, 0.0, (0.07, 0.065, 0.06)),
+    "madeira_oficina":  ((0.30, 0.17, 0.08), 0.0, 0.60, 0.10, 0.10, 120, 0.0, (0.18, 0.10, 0.05)),
+    "papelao":          ((0.45, 0.32, 0.18), 0.0, 0.85, 0.05, 0.10, 200, 0.0, None),
+    "luz_fria":         ((0.90, 0.95, 1.00), 0.0, 0.30, 0.00, 0.00, 10, 0.0, None),
+    "vidro_dia":        ((0.85, 0.92, 1.00), 0.0, 0.10, 0.00, 0.00, 10, 0.0, None),
+}
+
+# extras: brilho próprio (lâmpada, janela) e tamanho das manchas (escala menor = mancha maior)
+MATERIAIS_EXTRA = {
+    "luz_fria": {"emissao": 6.0},
+    "vidro_dia": {"emissao": 2.5},
+    "concreto": {"manchas": 1.3},
+    "parede_clara": {"manchas": 2.0},
+    "madeira_oficina": {"manchas": 25.0},
 }
 
 
@@ -1416,7 +1440,7 @@ def material_render(tipo, nome=None):
     _porta(mix.inputs, "B_Color").default_value = (*b_, 1.0)
     if cor2:
         manchas = N("ShaderNodeTexNoise"); manchas.location = (-650, 400)
-        manchas.inputs["Scale"].default_value = 18.0
+        manchas.inputs["Scale"].default_value = MATERIAIS_EXTRA.get(tipo, {}).get("manchas", 18.0)
         manchas.inputs["Detail"].default_value = 3.0
         nt.links.new(coord.outputs["Object"], manchas.inputs["Vector"])
         nt.links.new(manchas.outputs["Fac"], _porta(mix.inputs, "Factor_Float"))
@@ -1434,6 +1458,10 @@ def material_render(tipo, nome=None):
         bump.inputs["Distance"].default_value = 0.0004
         nt.links.new(grao.outputs["Fac"], bump.inputs["Height"])
         nt.links.new(bump.outputs["Normal"], bsdf.inputs["Normal"])
+    brilho = MATERIAIS_EXTRA.get(tipo, {}).get("emissao", 0)
+    if brilho:
+        bsdf.inputs["Emission Color"].default_value = (*cor, 1.0)
+        bsdf.inputs["Emission Strength"].default_value = brilho
     if verniz > 0:
         bsdf.inputs["Coat Weight"].default_value = verniz
         bsdf.inputs["Coat Roughness"].default_value = 0.06
@@ -1461,6 +1489,23 @@ REGRAS_MATERIAL_V8 = [
     (lambda n: "_Anel_" in n, "aco_escuro"),
     (lambda n: n == "Polia", "aco_escuro"),
     (lambda n: n == "Volante", "aco_usinado"),
+    # periféricos, radiador e câmbio (seção 13)
+    (lambda n: n in ("Distribuidor", "Motor_Arranque", "Radiador_Colmeia", "Ventoinha"), "tinta_preta"),
+    (lambda n: n == "Cabos_Vela", "silicone_azul"),
+    (lambda n: n in ("Bomba_Agua", "Alternador", "Termostato", "Radiador_Tanques") or n.startswith("Cambio_"),
+     "aluminio_fundido"),
+    (lambda n: n.startswith("Polia_"), "aco_escuro"),
+    (lambda n: n in ("Correia", "Mangueiras"), "borracha"),
+    (lambda n: n == "Filtro_Oleo", "tinta_azul"),
+    (lambda n: n == "Embreagem", "aco_usinado"),
+    (lambda n: n.startswith("Eixo_"), "aco_polido"),
+    (lambda n: n.startswith("Engrenagem_"), "aco_forjado"),
+    (lambda n: n.startswith("Turbina_") or n.startswith("Downpipe_"), "escape"),
+    (lambda n: n.startswith("Compressor_") or n.startswith("Pressurizacao_") or n.startswith("Turbo_Mancal"),
+     "aluminio_polido"),
+    (lambda n: n.startswith("Rotor_Compressor"), "aluminio_usinado"),
+    (lambda n: n.startswith("Ponteira_"), "aco_polido"),
+    (lambda n: n == "Intercooler", "tinta_preta"),
 ]
 
 
@@ -1581,6 +1626,622 @@ def acabamento_render_v8(estudio_luz=True, conferir=True, salvar_arquivo=True, *
 
 
 # ============================================================
+# 13. PERIFÉRICOS, RADIADOR, CÂMBIO E OFICINA (V8 das receitas 7–9)
+# ============================================================
+# Peças que giram (polias, ventoinha, engrenagens, embreagem) seguem o virabrequim por DRIVER:
+# rotação Y = rotação Y do virabrequim × razão. Funciona em qualquer quadro e no render.
+
+def girar_com(alvo, razao, motor="Virabrequim", eixo="Y"):
+    """Faz 'alvo' girar em Y junto com 'motor' (driver): giro = giro_do_motor × razao.
+    Razão negativa = sentido contrário (engrenagem engrenada). A origem do alvo tem que estar no eixo."""
+    o = obj(alvo) if isinstance(alvo, str) else alvo
+    o.rotation_mode = "XYZ"
+    ind = "XYZ".index(eixo.upper())
+    try:
+        o.driver_remove("rotation_euler", ind)
+    except TypeError:
+        pass
+    fc = o.driver_add("rotation_euler", ind)
+    drv = fc.driver
+    drv.type = "SCRIPTED"
+    v = drv.variables.new()
+    v.name, v.type = "giro", "SINGLE_PROP"
+    v.targets[0].id_type = "OBJECT"
+    v.targets[0].id = obj(motor)
+    v.targets[0].data_path = "rotation_euler[1]"
+    drv.expression = f"giro*{razao:.6f}"
+    return o
+
+
+def _no_eixo(o, ponto_mm):
+    """Origem no eixo de giro (para girar no lugar certo)."""
+    return origem_em(o, ponto_mm)
+
+
+def _polia(nome, col, centro_xz, y_ini, largura, diametro, furos=4):
+    """Polia com canais e furos (os furos mostram que ela está girando)."""
+    cx, cz = centro_xz
+    pecas = _anel_escalonado(col, y_ini, y_ini - largura, (cx, cz),
+                             [(diametro, diametro - 22, 3)] +
+                             [(diametro, diametro - 22, 2.5), (diametro - 8, diametro - 22, 2.5)] * int((largura - 6) / 5) +
+                             [(diametro, diametro - 22, 3)])
+    alma = tubo(_u("_alma"), diametro - 20, 22, 6, centro=(cx, y_ini - largura / 2, cz), eixo="Y", col=col)
+    for px, _py, pz in posicoes_circulo(furos, diametro * 0.5, centro=(cx, 0, cz), plano="XZ"):
+        furo(alma, diametro * 0.16, 10, (px, y_ini - largura / 2, pz), eixo="Y")
+    pecas += [alma, cilindro(_u("_cubo"), 30, largura, centro=(cx, y_ini - largura / 2, cz), eixo="Y", col=col)]
+    p_ = juntar(nome, pecas, col=col)
+    return _no_eixo(p_, (cx, y_ini - largura / 2, cz))
+
+
+def _engrenagem_em_fase(nome, col, dentes, modulo, largura, centro, dente_para_baixo):
+    """Engrenagem no eixo Y com a fase acertada para engrenar com a vizinha de baixo/de cima:
+    dente_para_baixo=True põe um DENTE apontando para -Z; False põe um VÃO apontando para +Z."""
+    g = engrenagem(nome, dentes, modulo, largura, centro=(0, 0, 0), eixo="Y", col=col)
+    passo = 360.0 / dentes
+    delta = (90.0 - 0.41 * passo) if dente_para_baixo else (-90.0 - 0.91 * passo)
+    g.data.transform(Matrix.Rotation(math.radians(delta), 4, "Y"))
+    g.location = _vec_mm(centro)
+    return g
+
+
+def perifericos_v8(col="Perifericos", dentro_de="V8", ys_a=(11, 111, 211, 311), ys_b=(35, 135, 235, 335),
+                   centro=(0, 0, 150), angulo_banco=45, diametro=86, parede=9, deck=222, altura_cabecote=55,
+                   raio_carcaca=95, virabrequim="Virabrequim"):
+    """
+    Peças que faltavam em volta do V8 (medidas das receitas 7–9):
+      • DISTRIBUIDOR atrás do coletor + 8 CABOS DE VELA (das velas até a tampa do distribuidor);
+      • CORREIA ligando polia do virabrequim, BOMBA D'ÁGUA e ALTERNADOR (as polias giram);
+      • MOTOR DE ARRANQUE (lado A, junto do sino do câmbio) e FILTRO DE ÓLEO (lado B).
+    Rodar de novo apaga e refaz. Devolve os nomes criados.
+    """
+    for o in [o for o in bpy.data.objects if o.get(_MARCA + "_perif")]:
+        apagar(o)
+    cp = colecao(col, dentro_de)
+    cx, cy, cz = centro
+    y0, y1 = _extensao_y(ys_a, ys_b, diametro, parede)
+    largura = diametro + 2 * parede + 6
+    s_cab = deck + altura_cabecote
+    feitas = []
+
+    def marca(o):
+        o[_MARCA + "_perif"] = True
+        feitas.append(o.name)
+        return o
+
+    # --- distribuidor (atrás do coletor, no meio do V) -------------------------------------
+    yd, z_base, z_tampa = 375, cz + 80, cz + 242      # base 2,6 mm acima do contrapeso mais alto
+    d_ = [cilindro(_u("_dist"), 56, z_tampa - z_base, centro=(cx, yd, (z_base + z_tampa) / 2), col=cp),
+          cilindro(_u("_dist_tampa"), 80, 30, centro=(cx, yd, z_tampa + 15), segmentos=48, col=cp),
+          cilindro(_u("_dist_centro"), 12, 20, centro=(cx, yd, z_tampa + 40), segmentos=16, col=cp)]
+    torres = posicoes_circulo(8, 58, centro=(cx, yd, z_tampa + 37), plano="XY", angulo_inicial=22.5)
+    for tx, ty, tz in torres:
+        d_.append(cilindro(_u("_torre"), 11, 14, centro=(tx, ty, tz), segmentos=16, col=cp))
+    marca(juntar("Distribuidor", d_, col=cp))
+
+    # --- cabos de vela: da ponta de cada cachimbo até uma torre do distribuidor -------------
+    cabos = []
+    for _, ang, ys in (("A", -angulo_banco, ys_a), ("B", angulo_banco, ys_b)):
+        fora = -1 if ang < 0 else 1
+        # cada fileira usa as 4 torres do seu lado do distribuidor, da frente para trás
+        minhas = sorted([t_ for t_ in torres if t_[0] * fora > 0], key=lambda t_: t_[1])
+        for i, (yv, (tx, ty, tz)) in enumerate(zip(ys, minhas)):
+            # cabo sai da vela, sobe pelo lado de fora da tampa e corre junto com os outros até o fundo
+            lado = fora * (largura / 2 + 26 + 8 * i)
+            s_feixe = s_cab + 28 + 6 * i
+            p0 = _ponto_banco(ang, yv + 34, s_cab - 15, fora * (largura / 2 + 18 + 26), centro)
+            p1 = _ponto_banco(ang, yv + 34, s_feixe, lado, centro)
+            p2 = _ponto_banco(ang, 330 + 6 * i, s_feixe, lado, centro)
+            p2b = _ponto_banco(ang, 345 + 6 * i, s_feixe + 75, fora * 8 * i, centro)    # passa POR CIMA da tampa
+            p3 = (fora * (60 + 8 * i), ty - 25, tz + 35 + 5 * i)
+            cabos.append(tubo_curvo(_u("_cabo"), [tuple(p0), tuple(p1), tuple(p2), tuple(p2b), p3, (tx, ty, tz + 18),
+                                                  (tx, ty, tz + 4)], 7, col=cp, resolucao=16))
+    marca(juntar("Cabos_Vela", cabos, col=cp))
+
+    # --- frente: polia da bomba d'água, alternador, correia ---------------------------------
+    y_corr, larg_corr = -68, 22                     # plano da correia: y de -68 a -90
+    c_vira, r_vira = (cx, cz), 75
+    c_bomba, r_bomba = (cx, cz + 130), 50
+    c_alt, r_alt = (cx - 175, cz - 40), 35
+    caixa_bomba = caixa(_u("_caixa_bomba"), 120, 12, 70, centro=(cx, y0 - 5, cz + 115), col=cp)
+    bico = cilindro(_u("_bico_bomba"), 32, 30, centro=(cx + 70, y0 - 5, cz + 105), eixo="X", col=cp)
+    marca(juntar("Bomba_Agua", [caixa_bomba, bico], col=cp))
+    pb = marca(_polia("Polia_Bomba", cp, c_bomba, y_corr, larg_corr, 2 * r_bomba))
+    girar_com(pb, r_vira / r_bomba, virabrequim)
+    alt = [cilindro(_u("_alt"), 110, 90, centro=(c_alt[0], -15, c_alt[1]), eixo="Y", segmentos=48, col=cp),
+           cilindro(_u("_alt_frente"), 96, 6, centro=(c_alt[0], -63, c_alt[1]), eixo="Y", segmentos=48, col=cp),
+           caixa(_u("_alt_suporte"), 30, 40, 40, centro=(c_alt[0] + 68, -20, c_alt[1]), col=cp)]
+    for k in range(10):                                    # aletas de ventilação em volta
+        a_ = 2 * math.pi * k / 10
+        alt.append(caixa(_u("_alt_aleta"), 4, 80, 10, centro=(c_alt[0] + 57 * math.cos(a_), -15,
+                                                              c_alt[1] + 57 * math.sin(a_)), col=cp))
+    marca(juntar("Alternador", alt, col=cp))
+    pa = marca(_polia("Polia_Alternador", cp, c_alt, y_corr, larg_corr, 2 * r_alt, furos=3))
+    girar_com(pa, r_vira / r_alt, virabrequim)
+    circ = [(c_vira, r_vira), (c_bomba, r_bomba), (c_alt, r_alt)]
+    fora_ = perfil_extrudado(_u("_correia"), _envoltoria_circulos([(c, r + 4) for c, r in circ], 64),
+                             larg_corr, centro=(0, y_corr - larg_corr / 2, 0), plano="XZ", col=cp)
+    dentro_ = perfil_extrudado(_u("_correia_in"), _envoltoria_circulos([(c, r + 0.3) for c, r in circ], 64),
+                               larg_corr + 2, centro=(0, y_corr - larg_corr / 2, 0), plano="XZ", col=cp)
+    boolean(fora_, dentro_)
+    fora_.name = "Correia"
+    marca(fora_)
+
+    # --- motor de arranque (lado A, embaixo, junto do volante) ------------------------------
+    xa, za = cx - 155, cz - 127
+    arr = [cilindro(_u("_arr"), 90, 150, centro=(xa, y1 + 130, za), eixo="Y", segmentos=48, col=cp),
+           cilindro(_u("_arr_bico"), 40, 35, centro=(xa, y1 + 42, za), eixo="Y", col=cp),
+           cilindro(_u("_arr_sol"), 50, 110, centro=(xa - 30, y1 + 125, za + 58), eixo="Y", col=cp)]
+    marca(juntar("Motor_Arranque", arr, col=cp))
+
+    # --- filtro de óleo (lado B, deitado) -----------------------------------------------------
+    xb, yf, zf = raio_carcaca + parede, 115, cz - 55              # face lateral do bloco (x = 104)
+    fil = [cilindro(_u("_filtro_base"), 76, 10, centro=(xb + 5, yf, zf), eixo="X", col=cp),
+           cilindro(_u("_filtro"), 76, 95, centro=(xb + 10 + 47.5, yf, zf), eixo="X", segmentos=48, col=cp)]
+    for k in range(3):
+        fil.append(torus(_u("_filtro_friso"), 77, 3, centro=(xb + 31 + 22 * k, yf, zf), eixo="X",
+                         segmentos=48, segmentos_tubo=8, col=cp))
+    marca(juntar("Filtro_Oleo", fil, col=cp))
+    return feitas
+
+
+def radiador_v8(col="Radiador", dentro_de="V8", centro=(0, 0, 150), virabrequim="Virabrequim", y_radiador=-250):
+    """Radiador na frente, mangueiras até a bomba d'água e o termostato, e VENTOINHA girando com a bomba."""
+    for o in [o for o in bpy.data.objects if o.get(_MARCA + "_rad")]:
+        apagar(o)
+    cr = colecao(col, dentro_de)
+    cx, cy, cz = centro
+    feitas = []
+
+    def marca(o):
+        o[_MARCA + "_rad"] = True
+        feitas.append(o.name)
+        return o
+
+    yr = y_radiador                                    # meio do radiador (30 mm de espessura)
+    nucleo = [caixa(_u("_nucleo"), 500, 30, 360, centro=(cx, yr, cz + 110), col=cr)]
+    for k in range(51):                                # aletas verticais do colmeia
+        nucleo.append(caixa(_u("_aleta_rad"), 1.2, 32, 358, centro=(cx - 250 + 10 * k, yr, cz + 110), col=cr))
+    marca(juntar("Radiador_Colmeia", nucleo, col=cr))
+    tanques = [caixa(_u("_tanque_cima"), 540, 44, 44, centro=(cx, yr, cz + 312), col=cr),
+               caixa(_u("_tanque_baixo"), 540, 44, 44, centro=(cx, yr, cz - 92), col=cr),
+               caixa(_u("_lateral"), 20, 36, 360, centro=(cx - 260, yr, cz + 110), col=cr),
+               caixa(_u("_lateral"), 20, 36, 360, centro=(cx + 260, yr, cz + 110), col=cr),
+               cilindro(_u("_tampa_rad"), 42, 16, centro=(cx + 160, yr, cz + 342), segmentos=32, col=cr),
+               cilindro(_u("_bocal_cima"), 36, 34, centro=(cx - 150, yr + 35, cz + 310), eixo="Y", col=cr),
+               cilindro(_u("_bocal_baixo"), 36, 34, centro=(cx + 150, yr + 35, cz - 90), eixo="Y", col=cr)]
+    marca(juntar("Radiador_Tanques", tanques, col=cr))
+    # termostato em cima da borboleta + mangueiras
+    marca(juntar("Termostato", [cilindro(_u("_termo"), 40, 34, centro=(cx, -13, cz + 255), eixo="Y", col=cr),
+                                cilindro(_u("_termo_bico"), 30, 30, centro=(cx, -40, cz + 262), eixo="Y", col=cr)],
+                 col=cr))
+    m1 = tubo_curvo(_u("_mang"), [(cx, -45, cz + 262), (cx - 30, -75, cz + 300), (cx - 150, yr + 48, cz + 310),
+                                   (cx - 150, yr + 32, cz + 310)], 36, col=cr)
+    m2 = tubo_curvo(_u("_mang"), [(cx + 150, yr + 32, cz - 90), (cx + 150, yr + 70, cz - 45), (cx + 120, -70, cz + 60),
+                                   (cx + 85, -54, cz + 105), (cx + 75, -54, cz + 105)], 36, col=cr)
+    marca(juntar("Mangueiras", [m1, m2], col=cr))
+    # ventoinha na frente da polia da bomba (gira junto com ela)
+    c_v = (cx, cz + 130)
+    yv = -125
+    pas = [cilindro(_u("_cubo_vent"), 80, 14, centro=(c_v[0], yv, c_v[1]), eixo="Y", col=cr),
+           cilindro(_u("_espacador"), 50, 34, centro=(c_v[0], yv + 22, c_v[1]), eixo="Y", col=cr)]
+    for k in range(7):
+        a_ = 360.0 * k / 7
+        pa_ = caixa(_u("_pa"), 100, 3, 56, centro=(0, 0, 0), col=cr)
+        pa_.data.transform(Matrix.Rotation(math.radians(25), 4, "X"))          # torção da pá
+        pa_.data.transform(Matrix.Translation(_vec_mm((98, 0, 0))))
+        pa_.data.transform(Matrix.Rotation(math.radians(a_), 4, "Y"))
+        pa_.location = _vec_mm((c_v[0], yv, c_v[1]))
+        pas.append(pa_)
+    v = marca(juntar("Ventoinha", pas, col=cr))
+    _no_eixo(v, (c_v[0], yv, c_v[1]))
+    girar_com(v, 75 / 50, virabrequim)
+    return feitas
+
+
+def cambio_v8(col="Transmissao", col_tampa="Carcaca_Frente", dentro_de="V8", centro=(0, 0, 150), y_inicio=404,
+              virabrequim="Virabrequim"):
+    """
+    Câmbio manual de 5 marchas atrás do volante: SINO (com embreagem dentro), CAIXA com eixo primário,
+    eixo secundário e 5 pares de engrenagens GIRANDO (fase certa, sem dente atravessar), rabeta e flange.
+    Sino e caixa são cortados no meio (z do eixo): a metade de CIMA vai para 'col_tampa' — esconder essa
+    coleção mostra embreagem e engrenagens, igual ao corte do motor.
+    """
+    for o in [o for o in bpy.data.objects if o.get(_MARCA + "_cambio")]:
+        apagar(o)
+    ct = colecao(col, dentro_de)
+    cf = colecao(col_tampa, dentro_de)
+    cx, cy, cz = centro
+    feitas = []
+
+    def marca(o):
+        o[_MARCA + "_cambio"] = True
+        feitas.append(o.name)
+        return o
+
+    z_sec = cz - 85                                   # eixo secundário (85 mm abaixo)
+    y_sino1, y_cx0, y_cx1, y_rab1 = y_inicio + 76, y_inicio + 76, y_inicio + 316, y_inicio + 436
+    # sino (casca) e caixa (casca em volta dos dois eixos)
+    sino = tubo(_u("Cambio_Sino"), 364, 344, y_sino1 - y_inicio, centro=(cx, (y_inicio + y_sino1) / 2, cz), eixo="Y",
+                segmentos=96, col=ct)
+    parede_sino = tubo(_u("_parede_sino"), 364, 40, 8, centro=(cx, y_sino1 - 4, cz), eixo="Y", segmentos=96, col=ct)
+    sino = juntar("Cambio_Sino", [sino, parede_sino], col=ct)
+    circ_out = [((cx, cz), 72), ((cx, z_sec), 76)]
+    circ_in = [((cx, cz), 66), ((cx, z_sec), 70)]
+    caixa_c = perfil_extrudado("Cambio_Caixa", _envoltoria_circulos(circ_out, 64), y_cx1 - y_cx0,
+                               centro=(0, (y_cx0 + y_cx1) / 2, 0), plano="XZ", col=ct)
+    oco = perfil_extrudado(_u("_oco_cx"), _envoltoria_circulos(circ_in, 64), y_cx1 - y_cx0 - 16,
+                           centro=(0, (y_cx0 + y_cx1) / 2, 0), plano="XZ", col=ct)
+    boolean(caixa_c, oco)
+    for k in range(5):                                # nervuras por fora da caixa
+        yk = y_cx0 + 30 + k * 45
+        anel = perfil_extrudado(_u("_nerv_cx"), _envoltoria_circulos([((cx, cz), 76), ((cx, z_sec), 80)], 64), 5,
+                                centro=(0, yk, 0), plano="XZ", col=ct)
+        boolean(anel, perfil_extrudado(_u("_nerv_oco"), _envoltoria_circulos(circ_out, 64), 7,
+                                       centro=(0, yk, 0), plano="XZ", col=ct))
+        caixa_c = juntar("Cambio_Caixa", [caixa_c, anel], col=ct)
+    alavanca = [cilindro(_u("_torre_alav"), 50, 30, centro=(cx, y_cx0 + 150, cz + 85), col=ct),
+                cilindro(_u("_alavanca"), 14, 220, centro=(cx, y_cx0 + 150, cz + 200), col=ct),
+                esfera(_u("_manopla"), 40, centro=(cx, y_cx0 + 150, cz + 315), col=ct)]
+    caixa_c = juntar("Cambio_Caixa", [caixa_c] + alavanca, col=ct)
+    rab = juntar("Cambio_Rabeta", [cilindro(_u("_rabeta"), 90, y_rab1 - y_cx1, centro=(cx, (y_cx1 + y_rab1) / 2, cz),
+                                            eixo="Y", col=ct),
+                                   cilindro(_u("_flange_saida"), 110, 12, centro=(cx, y_rab1 + 6, cz), eixo="Y", col=ct)],
+                 col=ct)
+    marca(rab)
+    # corta sino e caixa no plano do eixo: metade de cima vira a "tampa" (vai para col_tampa)
+    for peca in (sino, caixa_c):
+        mn, mx = _caixa_mundo(peca)
+        tampa_cx = caixa(_u("_corte_cambio"), (mx.x - mn.x) * 1000 + 40, (mx.y - mn.y) * 1000 + 40,
+                         (mx.z * 1000 - cz) + 20, centro=(cx, (mn.y + mx.y) * 500, (mx.z * 1000 + cz) / 2 + 10), col=ct)
+        cima = peca.copy()
+        cima.data = peca.data.copy()
+        cima.name = peca.name + "_Frente"
+        cf.objects.link(cima)
+        for alvo, op in ((cima, "INTERSECT"), (peca, "DIFFERENCE")):
+            md = alvo.modifiers.new("_Divide", "BOOLEAN")
+            md.operation, md.solver, md.object = op, "EXACT", tampa_cx
+            md.use_self = md.use_hole_tolerant = True
+            _aplicar_so(alvo, md)
+        apagar(tampa_cx)
+        marca(peca)
+        marca(cima)
+    # embreagem (presa ao virabrequim: gira junto)
+    vb = obj(virabrequim)
+    emb = [cilindro(_u("_platô"), 270, 20, centro=(cx, 452, cz), eixo="Y", segmentos=96, col=ct),
+           cilindro(_u("_disco_emb"), 230, 8, centro=(cx, 446, cz), eixo="Y", segmentos=96, col=ct)]
+    for px, _py, pz in posicoes_circulo(6, 240, centro=(cx, 0, cz), plano="XZ"):
+        emb.append(_parafuso(ct, 10, 5, centro=(px, 462 + 3, pz), eixo="Y"))
+    for k in range(12):                               # molas diafragma
+        a_ = 2 * math.pi * k / 12
+        emb.append(caixa(_u("_mola"), 14, 4, 60, centro=(cx + 70 * math.cos(a_), 463, cz + 70 * math.sin(a_)), col=ct))
+    emb.append(cilindro(_u("_primario_in"), 30, y_cx0 - 2 - 440, centro=(cx, (440 + y_cx0 - 2) / 2, cz), eixo="Y",
+                        col=ct))
+    emb = marca(juntar("Embreagem", emb, col=ct))
+    _no_eixo(emb, (cx, 452, cz))
+    bpy.context.view_layer.update()
+    emb.parent = vb
+    emb.matrix_parent_inverse = vb.matrix_world.inverted()
+    # eixos e engrenagens (5 pares, soma dos dentes = 68 → distância entre eixos 85 mm com módulo 2,5)
+    pares = [(20, 48), (28, 40), (34, 34), (40, 28), (44, 24)]
+    girar_com(marca(cilindro("Eixo_Principal", 30, y_cx1 - y_cx0 - 20, centro=(cx, (y_cx0 + y_cx1) / 2, cz), eixo="Y",
+                             col=ct)), 1.0, virabrequim)
+    sec = marca(cilindro("Eixo_Secundario", 28, y_cx1 - y_cx0 - 20, centro=(cx, (y_cx0 + y_cx1) / 2, z_sec), eixo="Y",
+                         col=ct))
+    n_in, n_c1 = pares[0]
+    giro_sec = -n_in / n_c1
+    girar_com(sec, giro_sec, virabrequim)
+    for k, (nm, nc) in enumerate(pares):
+        yk = y_cx0 + 32 + k * 44
+        gm = marca(_engrenagem_em_fase(f"Engrenagem_{k + 1}_Principal", ct, nm, 2.5, 18, (cx, yk, cz), True))
+        gc = marca(_engrenagem_em_fase(f"Engrenagem_{k + 1}_Secundaria", ct, nc, 2.5, 18, (cx, yk, z_sec), False))
+        girar_com(gc, giro_sec, virabrequim)
+        girar_com(gm, 1.0 if k == 0 else -giro_sec * nc / nm, virabrequim)
+    return feitas
+
+
+def turbos_v8(col="Turbos", dentro_de="V8", centro=(0, 0, 150), virabrequim="Virabrequim", razao_rotor=12.0,
+              x_turbo=300, z_turbo=190, y_compressor=-125, y_turbina=-35):
+    """
+    BITURBO estilo Banks: um turbo em cada lateral da FRENTE, colado no motor, eixo apontando para a
+    frente. Compressor na frente com o ROTOR à mostra na boca (gira 'razao_rotor' × o virabrequim),
+    turbina atrás dele recebendo o coletor (rode detalhes_v8(turbo=True) antes). Tubos de pressurização
+    sobem até o INTERCOOLER em cima do coletor de admissão; downpipes voltam por baixo até ponteiras
+    cromadas atrás. As pontas ficam em obj["ponta_escape"] (mm) para a fumaça. Rodar de novo refaz.
+    """
+    for o in [o for o in bpy.data.objects if o.get(_MARCA + "_turbo")]:
+        apagar(o)
+    ct = colecao(col, dentro_de)
+    cx, cy, cz = centro
+    feitas = []
+
+    def marca(o):
+        o[_MARCA + "_turbo"] = True
+        feitas.append(o.name)
+        return o
+
+    for letra, s in (("A", -1), ("B", 1)):
+        xt, zt = s * x_turbo, z_turbo
+        yc, yt = y_compressor, y_turbina
+        quente = [cilindro(_u("_turbina"), 110, 50, centro=(xt, yt, zt), eixo="Y", segmentos=48, col=ct),
+                  torus(_u("_caracol_t"), 112, 44, centro=(xt, yt, zt), eixo="Y", segmentos=48, segmentos_tubo=16,
+                        col=ct),
+                  cilindro(_u("_saida_t"), 62, 30, centro=(xt + s * 22, yt + 38, zt - 6), eixo="Y", col=ct)]
+        marca(juntar(f"Turbina_{letra}", quente, col=ct))
+        marca(juntar(f"Turbo_Mancal_{letra}", [cilindro(_u("_mancal"), 64, (yt - 25) - (yc + 25),
+                                                        centro=(xt, (yt - 25 + yc + 25) / 2, zt), eixo="Y", col=ct)],
+                     col=ct))
+        frio = [tubo(_u("_compressor"), 140, 72, 50, centro=(xt, yc, zt), eixo="Y", segmentos=64, col=ct),
+                torus(_u("_caracol_c"), 140, 40, centro=(xt, yc + 5, zt), eixo="Y", segmentos=48, segmentos_tubo=16,
+                      col=ct),
+                tubo(_u("_boca_c"), 82, 68, 40, centro=(xt, yc - 45, zt), eixo="Y", col=ct),
+                torus(_u("_bocal"), 84, 10, centro=(xt, yc - 66, zt), eixo="Y", segmentos=48, segmentos_tubo=10,
+                      col=ct),
+                cilindro(_u("_saida_c"), 54, 50, centro=(xt, yc, zt + 90), segmentos=32, col=ct)]
+        marca(juntar(f"Compressor_{letra}", frio, col=ct))
+        # rotor à mostra na boca do compressor: cubo + 8 pás torcidas, girando em Y
+        pas = [cilindro(_u("_cubo_rotor"), 24, 36, centro=(0, 0, 0), eixo="Y", col=ct)]
+        for k in range(8):
+            pa_ = caixa(_u("_pa_rotor"), 2.2, 30, 25, centro=(0, 0, 0), col=ct)
+            pa_.data.transform(Matrix.Rotation(math.radians(35), 4, "Z"))
+            pa_.data.transform(Matrix.Translation(_vec_mm((0, 0, 19))))
+            pa_.data.transform(Matrix.Rotation(math.radians(45 * k), 4, "Y"))
+            pas.append(pa_)
+        rot = juntar(f"Rotor_Compressor_{letra}", pas, col=ct)
+        rot.location = _vec_mm((xt, yc - 40, zt))
+        _no_eixo(rot, (xt, yc - 40, zt))
+        girar_com(rot, s * razao_rotor, virabrequim)
+        marca(rot)
+        # downpipe: sai da turbina para trás, desce por fora e vai até a ponteira atrás do câmbio
+        xd = s * 325
+        dp = tubo_curvo(_u("_downpipe"), [(xt + s * 22, yt + 45, zt - 6), (xt + s * 40, yt + 95, zt - 50),
+                                          (xd, 150, cz - 90), (xd, 420, cz - 130), (xd, 900, cz - 130)], 60, col=ct)
+        marca(juntar(f"Downpipe_{letra}", [dp], col=ct))
+        pt = tubo(_u("_ponteira"), 82, 72, 70, centro=(xd, 930, cz - 130), eixo="Y", col=ct)
+        pt = marca(juntar(f"Ponteira_{letra}", [pt], col=ct))
+        pt["ponta_escape"] = (xd, 965, cz - 130)
+        # pressurização: sobe da saída do compressor e entra pela lateral do intercooler
+        tp = tubo_curvo(_u("_pressur"), [(xt, yc, zt + 105), (xt - s * 5, yc + 5, zt + 160),
+                                         (s * 220, -60, cz + 300), (s * 150, 60, cz + 320),
+                                         (s * 112, 110, cz + 315)], 58, col=ct)
+        marca(juntar(f"Pressurizacao_{letra}", [tp], col=ct))
+    # intercooler em cima do coletor de admissão (a "caixa" da foto)
+    ic = [caixa(_u("_ic_nucleo"), 200, 240, 44, centro=(cx, 180, cz + 315), col=ct)]
+    for k in range(24):
+        ic.append(caixa(_u("_ic_aleta"), 1, 236, 46, centro=(cx - 96 + 8.35 * k, 180, cz + 315), col=ct))
+    ic += [caixa(_u("_ic_tanque"), 30, 250, 54, centro=(cx + sx * 113, 180, cz + 315), col=ct) for sx in (-1, 1)]
+    ic.append(caixa(_u("_ic_pescoco"), 110, 120, 60, centro=(cx, 180, cz + 268), col=ct))
+    marca(juntar("Intercooler", ic, col=ct))
+    return feitas
+
+
+def oficina(col="Oficina", chao_z=-550, centro=(0, 350, 0), tamanho=(8000, 8000, 3200), esconder_estudio=True):
+    """
+    Cenário de OFICINA MECÂNICA em volta do motor: piso de concreto com manchas de óleo, paredes em
+    duas cores, teto com calhas de luz fria, bancada com morsa e ferramentas, armário de ferramentas,
+    estante com latas e caixas, pilha de pneus, tambor de óleo, quadro de ferramentas e janela.
+    O motor fica num CAVALETE com rodinhas (chão em z = chao_z). Rodar de novo refaz.
+    """
+    for o in [o for o in bpy.data.objects if o.get(_MARCA + "_oficina")]:
+        if o.type == "MESH":
+            apagar(o)
+        else:
+            bpy.data.objects.remove(o, do_unlink=True)
+    co = colecao(col)
+    cx, cy, _ = centro
+    lx, ly, alt = tamanho
+    F = chao_z
+    feitas = []
+
+    def marca(o, mat=None):
+        o[_MARCA + "_oficina"] = True
+        if mat:
+            aplicar_material(o, material_render(mat, "R_" + mat))
+        feitas.append(o.name)
+        return o
+
+    # --- sala --------------------------------------------------------------------------------
+    marca(caixa("Oficina_Piso", lx, ly, 20, centro=(cx, cy, F - 10), col=co), "concreto")
+    marca(caixa("Oficina_Teto", lx, ly, 20, centro=(cx, cy, F + alt + 10), col=co), "parede_clara")
+    paredes = [((cx, cy + ly / 2, F + alt / 2), (lx, 20, alt)), ((cx, cy - ly / 2, F + alt / 2), (lx, 20, alt)),
+               ((cx - lx / 2, cy, F + alt / 2), (20, ly, alt)), ((cx + lx / 2, cy, F + alt / 2), (20, ly, alt))]
+    marca(juntar("Oficina_Paredes", [caixa(_u("_parede"), *t, centro=c, col=co) for c, t in paredes], col=co),
+          "parede_clara")
+    faixas = [((cx, cy + ly / 2 - 12, F + 600), (lx, 6, 1200)), ((cx, cy - ly / 2 + 12, F + 600), (lx, 6, 1200)),
+              ((cx - lx / 2 + 12, cy, F + 600), (6, ly, 1200)), ((cx + lx / 2 - 12, cy, F + 600), (6, ly, 1200))]
+    marca(juntar("Oficina_Faixa", [caixa(_u("_faixa"), *t, centro=c, col=co) for c, t in faixas], col=co),
+          "tinta_verde")
+    # janela (luz de dia) na parede da esquerda
+    jan = caixa("Oficina_Janela", 8, 1800, 900, centro=(cx - lx / 2 + 16, cy - 800, F + 1900), col=co)
+    marca(jan, "vidro_dia")
+    caixilho = [caixa(_u("_caix"), 30, 1860, 40, centro=(cx - lx / 2 + 20, cy - 800, F + 1900 + dz), col=co)
+                for dz in (-470, 470, 0)]
+    caixilho += [caixa(_u("_caix"), 30, 40, 940, centro=(cx - lx / 2 + 20, cy - 800 + dy, F + 1900), col=co)
+                 for dy in (-920, 920, -300, 300)]
+    marca(juntar("Oficina_Caixilho", caixilho, col=co), "tinta_preta")
+    # calhas de luz fria no teto (emitem luz) + luzes de área que iluminam de verdade
+    calhas = []
+    for gx in (-1500, 1500):
+        for gy in (-1200, 1600):
+            calhas.append(caixa(_u("_calha"), 300, 1250, 60, centro=(cx + gx, cy + gy, F + alt - 40), col=co))
+    marca(juntar("Oficina_Calhas", calhas, col=co), "tinta_branca")
+    tubos = []
+    for gx in (-1500, 1500):
+        for gy in (-1200, 1600):
+            for dx in (-60, 60):
+                tubos.append(cilindro(_u("_tubo_luz"), 28, 1200, centro=(cx + gx + dx, cy + gy, F + alt - 85), eixo="Y",
+                                      segmentos=16, col=co))
+    marca(juntar("Oficina_Lampadas", tubos, col=co), "luz_fria")
+    for gx in (-1500, 1500):
+        for gy in (-1200, 1600):
+            ld = bpy.data.lights.new(_u("Luz_Oficina"), "AREA")
+            ld.shape, ld.size, ld.size_y, ld.energy, ld.color = "RECTANGLE", 0.35, 1.3, 70, (0.93, 0.97, 1.0)
+            lo = bpy.data.objects.new(ld.name, ld)
+            co.objects.link(lo)
+            lo.location = _vec_mm((cx + gx, cy + gy, F + alt - 120))
+            marca(lo)
+    ld = bpy.data.lights.new("Luz_Janela", "AREA")
+    ld.shape, ld.size, ld.size_y, ld.energy, ld.color = "RECTANGLE", 1.8, 0.9, 250, (1.0, 0.95, 0.85)
+    lj = bpy.data.objects.new("Luz_Janela", ld)
+    co.objects.link(lj)
+    lj.location = _vec_mm((cx - lx / 2 + 60, cy - 800, F + 1900))
+    lj.rotation_euler = (0, math.radians(90), 0)
+    marca(lj)
+    ld = bpy.data.lights.new("Luz_Frente", "AREA")          # ilumina o motor aberto (vista de frente)
+    ld.shape, ld.size, ld.energy, ld.color = "DISK", 1.4, 160, (1.0, 0.97, 0.92)
+    lf = bpy.data.objects.new("Luz_Frente", ld)
+    co.objects.link(lf)
+    lf.location = _vec_mm((cx + 300, -1500, 900))
+    lf.rotation_euler = (Vector((0, 0.2, 0.2)) - lf.location).to_track_quat("-Z", "Y").to_euler()
+    marca(lf)
+    ld = bpy.data.lights.new("Luz_Destaque", "SPOT")
+    ld.energy, ld.spot_size, ld.spot_blend, ld.color = 260, math.radians(50), 0.6, (1.0, 0.92, 0.8)
+    ls = bpy.data.objects.new("Luz_Destaque", ld)
+    co.objects.link(ls)
+    ls.location = _vec_mm((cx - 900, cy - 1300, F + 2600))
+    ls.rotation_euler = (Vector((0, 0.35, 0.15)) - ls.location).to_track_quat("-Z", "Y").to_euler()
+    marca(ls)
+
+    # --- cavalete do motor (com rodinhas) -------------------------------------------------------
+    zt = F + 120
+    cav = [caixa(_u("_trilho"), 60, 1210, 60, centro=(sx * 200, 300, zt), col=co) for sx in (-1, 1)]
+    cav += [caixa(_u("_travessa"), 460, 60, 60, centro=(0, yy, zt), col=co) for yy in (-250, 300, 875)]
+    for sx in (-1, 1):
+        for yy in (200, 300):
+            cav.append(caixa(_u("_coluna"), 60, 60, 60 - zt + 30, centro=(sx * 200, yy, (zt + 90) / 2), col=co))
+            cav.append(caixa(_u("_braco"), 130, 60, 30, centro=(sx * 170, yy, 75), col=co))
+        cav.append(caixa(_u("_col_rad"), 50, 50, (centro[2] + 40) - zt, centro=(sx * 240, -250, (zt + centro[2] + 40) / 2),
+                         col=co))
+    cav.append(caixa(_u("_col_cambio"), 60, 60, -10 - zt, centro=(0, 700, (zt - 10) / 2), col=co))
+    cav.append(caixa(_u("_berco"), 120, 80, 14, centro=(0, 700, -14), col=co))
+    cav.append(caixa(_u("_travessa_c"), 460, 60, 60, centro=(0, 700, zt), col=co))
+    marca(juntar("Cavalete", cav, col=co), "tinta_azul")
+    rodas = []
+    for sx in (-1, 1):
+        for yy in (-250, 875):
+            rodas.append(cilindro(_u("_roda"), 100, 36, centro=(sx * 200, yy, F + 50), eixo="X", segmentos=32, col=co))
+            rodas.append(caixa(_u("_garfo"), 50, 70, 60, centro=(sx * 200, yy, F + 110), col=co))
+    marca(juntar("Cavalete_Rodas", rodas, col=co), "borracha")
+
+    # --- bancada com morsa e ferramentas (parede do fundo) --------------------------------------
+    yb = cy + ly / 2 - 400
+    banc = [caixa(_u("_tampo"), 2400, 750, 50, centro=(cx, yb, F + 900), col=co)]
+    for sx in (-1, 1):
+        for sy in (-1, 1):
+            banc.append(caixa(_u("_perna"), 60, 60, 875, centro=(cx + sx * 1140, yb + sy * 320, F + 437), col=co))
+    banc.append(caixa(_u("_prateleira_b"), 2300, 650, 25, centro=(cx, yb, F + 250), col=co))
+    marca(juntar("Bancada", banc, col=co), "madeira_oficina")
+    morsa = [caixa(_u("_morsa_base"), 160, 220, 60, centro=(cx - 800, yb - 250, F + 955), col=co),
+             caixa(_u("_morsa_mord"), 160, 40, 110, centro=(cx - 800, yb - 330, F + 1040), col=co),
+             caixa(_u("_morsa_mord2"), 160, 40, 110, centro=(cx - 800, yb - 220, F + 1040), col=co),
+             cilindro(_u("_morsa_fuso"), 24, 220, centro=(cx - 800, yb - 420, F + 1010), eixo="Y", col=co),
+             cilindro(_u("_morsa_cabo"), 16, 220, centro=(cx - 800, yb - 530, F + 1010), eixo="X", col=co)]
+    marca(juntar("Morsa", morsa, col=co), "tinta_azul")
+    ferr = []
+    for k in range(5):                                  # chaves de boca deitadas na bancada
+        x_ = cx - 200 + k * 90
+        ferr.append(caixa(_u("_chave"), 22, 260 - k * 20, 6, centro=(x_, yb - 150, F + 928), col=co))
+        ferr.append(cilindro(_u("_boca"), 44 - k * 3, 6, centro=(x_, yb - 150 - (130 - k * 10), F + 928), segmentos=6,
+                             col=co))
+    marca(juntar("Ferramentas", ferr, col=co), "aco_polido")
+    martelo = [cilindro(_u("_cabo_m"), 30, 320, centro=(cx + 500, yb - 100, F + 940), eixo="X", col=co)]
+    marca(juntar("Martelo_Cabo", martelo, col=co), "madeira_oficina")
+    marca(juntar("Martelo_Cabeca", [caixa(_u("_cab_m"), 40, 130, 40, centro=(cx + 670, yb - 100, F + 945), col=co)],
+                 col=co), "aco_escuro")
+    # quadro de ferramentas na parede
+    marca(caixa("Quadro_Ferramentas", 1800, 20, 900, centro=(cx, cy + ly / 2 - 22, F + 1750), col=co), "madeira_oficina")
+    pend = []
+    for k in range(9):
+        pend.append(caixa(_u("_ferr_parede"), 30, 12, 250 + (k % 3) * 60, centro=(cx - 700 + k * 175, cy + ly / 2 - 40,
+                                                                                 F + 1750), col=co))
+    marca(juntar("Ferramentas_Parede", pend, col=co), "aco_escuro")
+
+    # --- armário de ferramentas vermelho (gavetas) ---------------------------------------------
+    xa, ya = cx - 2600, cy + ly / 2 - 350
+    marca(caixa("Armario", 760, 480, 1050, centro=(xa, ya, F + 525 + 60), col=co), "tinta_vermelha")
+    gav = []
+    for k in range(6):
+        zk = F + 160 + k * 160
+        gav.append(caixa(_u("_gaveta"), 700, 6, 140, centro=(xa, ya - 243, zk + 60), col=co))
+        gav.append(caixa(_u("_puxador"), 500, 20, 16, centro=(xa, ya - 256, zk + 110), col=co))
+    marca(juntar("Armario_Gavetas", gav, col=co), "aco_polido")
+    marca(juntar("Armario_Rodas", [cilindro(_u("_r_arm"), 60, 30, centro=(xa + sx * 320, ya + sy * 180, F + 30),
+                                            eixo="X", col=co) for sx in (-1, 1) for sy in (-1, 1)], col=co), "borracha")
+
+    # --- estante com latas e caixas (parede da direita) -----------------------------------------
+    xe = cx + lx / 2 - 250
+    est = []
+    for k in range(4):
+        est.append(caixa(_u("_prat"), 400, 1600, 20, centro=(xe, cy + 1200, F + 300 + k * 550), col=co))
+    for sy in (-1, 1):
+        for sx in (-1, 1):
+            est.append(caixa(_u("_mont"), 30, 30, 1950, centro=(xe + sx * 185, cy + 1200 + sy * 785, F + 975), col=co))
+    marca(juntar("Estante", est, col=co), "aco_escuro")
+    latas = []
+    for k in range(4):
+        for j in range(6):
+            if (k + j) % 3 == 0:
+                continue
+            latas.append(cilindro(_u("_lata"), 110, 160, centro=(xe, cy + 600 + j * 230, F + 310 + k * 550 + 90),
+                                  segmentos=24, col=co))
+    marca(juntar("Latas_Oleo", latas, col=co), "tinta_amarela")
+    caixas_ = [caixa(_u("_caixa_est"), 300, 260 + 40 * (j % 2), 200, centro=(xe, cy + 650 + j * 330, F + 860 + 110 + 550 * (j % 2)),
+                     col=co) for j in range(4)]
+    marca(juntar("Caixas_Papelao", caixas_, col=co), "papelao")
+
+    # --- pneus empilhados e tambor de óleo --------------------------------------------------------
+    pneus = [torus(_u("_pneu"), 520, 170, centro=(cx + 2700, cy - 2600, F + 85 + 170 * k), segmentos=48,
+                   segmentos_tubo=16, col=co) for k in range(4)]
+    marca(juntar("Pneus", pneus, col=co), "borracha")
+    tamb = [cilindro("Tambor", 580, 880, centro=(cx - 2900, cy - 2700, F + 440), segmentos=48, col=co)]
+    tamb += [torus(_u("_aro_t"), 586, 14, centro=(cx - 2900, cy - 2700, F + z_), segmentos=48, segmentos_tubo=8, col=co)
+             for z_ in (300, 600)]
+    marca(juntar("Tambor_Oleo", tamb, col=co), "tinta_azul")
+
+    # --- esconde o estúdio (luz e chão de antes) -----------------------------------------------
+    if esconder_estudio and "Estudio" in bpy.data.collections:
+        for o in bpy.data.collections["Estudio"].objects:
+            o.hide_render = True
+            o.hide_set(True)
+    w = bpy.context.scene.world
+    if w and w.use_nodes:
+        fundo = next((n_ for n_ in w.node_tree.nodes if n_.type == "BACKGROUND"), None)
+        if fundo:
+            fundo.inputs["Color"].default_value = (0.11, 0.115, 0.12, 1.0)     # reflexo nos metais polidos
+            fundo.inputs["Strength"].default_value = 1.0
+    return feitas
+
+
+def oficina_biturbo_v8(conferir=True, salvar_arquivo=True):
+    """
+    TUDO de uma vez no V8 já montado (receitas 7–9): escape para os turbos, periféricos (distribuidor,
+    cabos, correia, alternador, bomba, arranque, filtro), radiador com ventoinha, câmbio com engrenagens,
+    BITURBO na frente + intercooler, materiais, acabamento e a OFICINA com cavalete. Confere encostos
+    (com polias, ventoinha, engrenagens e rotores girando) e salva. Pode rodar de novo: refaz sem duplicar.
+    """
+    import time
+    t0 = time.time()
+    detalhes_v8(turbo=True)
+    for f in (perifericos_v8, radiador_v8, cambio_v8, turbos_v8):
+        print(f"[{f.__name__}]", len(f()), "peças")
+    print("[materiais]", sum(materiais_v8().values()), "peças")
+    print("[acabamento]", acabamento_uniforme(), "peças")
+    print("[oficina]", len(oficina()), "itens")
+    if conferir:
+        giram = set()
+        for o in bpy.data.collections["V8"].all_objects:
+            if o.type == "MESH" and ((o.animation_data and (o.animation_data.action or o.animation_data.drivers))
+                                     or (o.parent and o.parent.name == "Virabrequim")):
+                giram.add(o)
+        fixos = [o for o in bpy.data.collections["V8"].all_objects if o.type == "MESH" and o not in giram]
+        cena = bpy.context.scene
+        encostos(list(giram), fixos, quadros=list(range(cena.frame_start, min(cena.frame_end, 48) + 1, 4)))
+    if salvar_arquivo and bpy.data.filepath:
+        salvar()
+        print("salvo")
+    print(f"[tempo] {time.time() - t0:.1f} s")
+
+
+# ============================================================
 # 11. AJUDA
 # ============================================================
 def ajuda():
@@ -1602,4 +2263,5 @@ MOTOR   pistao_completo(prefixo, col) · biela_completa(nome, col) · virabrequi
         montar_cilindro(pecas_pistao, biela, centro_moente, angulo_cilindro, centro_virabrequim)  (ver receita 7)
 CARCAÇA bloco_motor_v(col, ys_a, ys_b) · cabecotes_v(col, ys_a, ys_b) · carter(col, ys_a, ys_b)
 RENDER  acabamento_render_v8() · detalhes_v8() · materiais_v8() · material_render(tipo) · acabamento_uniforme() · estudio() · tubo_curvo(nome, pontos, d)  (receita 9)
+OFICINA oficina_biturbo_v8() · perifericos_v8() · radiador_v8() · cambio_v8() · turbos_v8() · oficina() · girar_com(obj, razao)  (receita 10)
         dividir_frente_tras(alvos, ate_y) · encostos(moveis, fixos, quadros)  (ver receita 8)"""

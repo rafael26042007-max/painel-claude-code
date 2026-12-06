@@ -17,6 +17,7 @@ Cada receita começa com `import mcp3d as m`. **Mande uma etapa por chamada** de
 7. Motor V8 a 90° com virabrequim (usa as funções de motor)
 8. Carcaça do V8 (bloco, cabeçotes, cárter) em duas metades + prova de folgas
 9. Acabamento de render do V8: detalhes, coletores, polia, volante, materiais, chanfro e luz
+10. V8 biturbo completo na oficina: periféricos, radiador, câmbio com engrenagens, turbos, cavalete
 
 ---
 
@@ -420,3 +421,30 @@ Opções: `acabamento_render_v8(estudio_luz=False)` (sem luz), `conferir=False` 
 Erro comum ao dividir peças de detalhe: peça feita de pedaços que se ATRAVESSAM (parafuso + arruela,
 cano entrando no coletor) precisa de `dividir_frente_tras(..., sobrepostas=True)` — sem isso o boolean
 some com pedaços inteiros. `detalhes_v8` já faz isso.
+
+
+---
+
+## 10. V8 biturbo completo na oficina
+
+Pré-requisito: receitas 7 + 8 (motor animado, carcaça em duas metades). Uma chamada só, uns 20–40 s:
+
+```python
+import mcp3d as m
+m.oficina_biturbo_v8()
+```
+
+| Parte | Função | Coleção no V8 |
+|---|---|---|
+| Escape indo para os turbos | `detalhes_v8(turbo=True)` | Detalhes / Coletores |
+| Distribuidor + 8 cabos de vela, correia + bomba d'água + alternador, motor de arranque, filtro de óleo | `perifericos_v8()` | Perifericos |
+| Radiador, mangueiras, termostato, ventoinha | `radiador_v8()` | Radiador |
+| Sino com embreagem, caixa cortada, eixos e 5 pares de engrenagens | `cambio_v8()` | Transmissao (tampa em Carcaca_Frente) |
+| Biturbo na frente (estilo Banks), intercooler em cima, downpipes e ponteiras | `turbos_v8()` | Turbos |
+| Oficina: piso, paredes, luzes, bancada, armário, estante, pneus, tambor, cavalete com rodinhas | `oficina()` | Oficina (fora do V8) |
+
+O que gira, e como: polias, ventoinha, engrenagens, eixos e rotores dos turbos usam `girar_com(obj, razao)`
+(DRIVER na rotação do virabrequim). Engrenagens: razão = −dentes_motora/dentes_movida, e a fase é acertada
+por `_engrenagem_em_fase` (dente de uma no vão da outra). Embreagem, polia e volante são filhos do virabrequim.
+
+Esperado: `[encostos] … 0 encosto(s) → OK`. A oficina esconde a coleção Estudio (luz da receita 9).

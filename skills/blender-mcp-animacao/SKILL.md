@@ -11,7 +11,7 @@ usuário copiar e rodar código.
 
 Arquivos desta skill:
 - `scripts/anim3d.py` — biblioteca (posições em **mm**, ângulos em **graus**, tempo em **quadros**).
-- `references/receitas.md` — receitas testadas: motor girando, câmera orbitando, bola quicando, engrenagens, vídeo, exportar para Unity/web.
+- `references/receitas.md` — receitas testadas: motor girando, câmera orbitando, bola quicando, engrenagens, vídeo, exportar para Unity/web, **vídeo vitrine do V8 com som e fumaça (Reels)**.
 - `references/erros-comuns.md` — o que fazer quando der erro ou a animação sair estranha.
 
 Se o pedido também envolve **modelar** peças, use junto a skill `blender-mcp-modelagem` (mesmas convenções).
@@ -84,6 +84,7 @@ Para o usuário ver: barra de espaço no Blender toca a animação.
 | Prontos | `girar_continuo(obj, eixo, voltas, inicio, periodo, sentido)` · `engrenar(motora, movida, dentes_motora, dentes_movida, eixo, periodo)` · `quicar(obj, altura, quiques, quadros_por_quique, chao)` · `orbita_camera(centro, raio, altura, inicio, periodo)` |
 | Motor | `cilindros_por_nome(angulos_moentes, bancos)` · `animar_motor(cilindros, virabrequim, centro, curso, entre_centros, voltas, quadros_por_volta)` · `conferir_motor(cilindros, ...)` |
 | Render | `render_quadro(caminho.png, quadro)` · `render_video(caminho.mp4, motor, largura, altura, amostras)` · `motor_render("EEVEE")` |
+| Vídeo vitrine | `video_vitrine_v8(formato="reels")` · `animar_motor_rpm(cilindros, segundos)` · `som_motor_v8(wav, segundos)` · `fumaca_escape(pontas, segundos)` — receita 8 |
 | Exportar | `exportar(caminho.fbx ou .glb, coleção_ou_lista)` · `salvar()` |
 
 ## Conceitos que evitam erro

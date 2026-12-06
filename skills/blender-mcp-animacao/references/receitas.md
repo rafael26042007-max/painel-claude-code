@@ -11,6 +11,7 @@ Cada bloco = **uma** chamada de `execute_blender_code`.
 5. Prévia em imagem e vídeo MP4
 6. Exportar a animação para Unity (FBX) e web (GLB)
 7. Animar qualquer coisa com quadros-chave (método)
+8. Vídeo vitrine do V8 para Instagram (Reels): rotação de show, som, fumaça, câmera e corte
 
 ---
 
@@ -144,3 +145,29 @@ print(a.posicao_em("Porta", 36))
 3. Escolha a interpolação: máquina → `LINEAR`; coisa viva/objeto → `BEZIER`.
 4. Se for repetir para sempre: primeira e última pose iguais + `a.repetir(obj)`.
 5. Confira com `posicao_em` em 3–4 quadros. Gire em volta da origem certa (confira a origem antes).
+
+
+---
+
+## 8. Vídeo vitrine do V8 para Instagram (Reels)
+
+Pré-requisito: V8 completo com oficina (receita 10 da `blender-mcp-modelagem`: `m.oficina_biturbo_v8()`).
+Esta chamada só PREPARA o vídeo (uns 5 s). Quem renderiza é o usuário, com **Ctrl+F12**.
+
+```python
+import anim3d as a
+print(a.video_vitrine_v8(formato="reels", segundos=15))     # "horizontal" = 1920×1080 (YouTube)
+```
+
+O que ela monta:
+- **rotação de show** (`PERFIL_SHOW`): arranque, pega em 1,1 s, marcha lenta, acelerada curta, acelerada longa
+  até 6300 rpm, volta à lenta. Na tela é "câmera lenta" (`voltas_visuais`), senão a 30 quadros/s vira borrão;
+- **câmera** dá uma volta completa (começa e termina igual: o Reels repete sem emenda);
+- **corte**: quando a câmera passa pela frente, `Carcaca_Frente` (inclui a tampa do câmbio), o radiador e a
+  correia somem e aparecem pistões, bielas, virabrequim e engrenagens; depois voltam;
+- **fumaça** de volume nas ponteiras (`fumaca_escape`), forte quando pega e quando acelera;
+- **som** de V8 sintetizado no ritmo da rotação (`som_motor_v8` → WAV ao lado do .blend, no sequenciador);
+- saída MP4 H.264 + AAC na pasta `video/` ao lado do .blend; EEVEE com desfoque de movimento.
+
+Render (avise o usuário ANTES): feche Ollama/Painel e programas pesados (placa de vídeo dividida congela o
+PC), deixe a vista 3D em Solid e use Render → Render Animation (Ctrl+F12). 450 quadros ≈ 10–25 min.
