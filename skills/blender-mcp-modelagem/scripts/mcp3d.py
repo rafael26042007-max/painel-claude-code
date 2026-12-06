@@ -27,7 +27,7 @@ import bmesh
 import bpy
 from mathutils import Matrix, Vector
 
-VERSAO = "1.7"
+VERSAO = "1.7.1"
 
 
 def mm(valor):
@@ -1304,8 +1304,8 @@ def detalhes_v8(col_tras="Detalhes", col_coletores="Coletores", col_frente="Carc
             pecas.append(tubo_curvo(_u("_cano"), pts, 38, col=cc))
         ymin, ymax = min(ys), max(ys)
         if turbo:      # corre para a FRENTE e entra na turbina (turbos_v8: turbos na frente, estilo Banks)
-            fim_col = [(xs, ymax + 22, cz + 15), (xs, ymin, cz + 15), (xs + fora * 12, ymin - 40, cz + 20),
-                       (xs + fora * 14, ymin - 55, cz + 25)]
+            fim_col = [(xs, ymax + 22, cz + 15), (xs, ymin, cz + 15), (xs + fora * 12, ymin - 30, cz - 10),
+                       (xs + fora * 14, -35, cz - 45), (xs + fora * 22, -35, cz - 50)]   # entra por baixo na turbina
         else:          # sai por trás, para baixo
             fim_col = [(xs, ymin - 22, cz + 15), (xs, ymax, cz + 15), (xs, y1 + 10, cz - 5), (xs, y1 + 90, cz - 40)]
         pecas.append(tubo_curvo(_u("_coletor"), fim_col, 54, col=cc))
@@ -2106,7 +2106,16 @@ def turbos_v8(col="Turbos", dentro_de="V8", centro=(0, 0, 150), virabrequim="Vir
         quente = [cilindro(_u("_turbina"), 110, 50, centro=(xt, yt, zt), eixo="Y", segmentos=48, col=ct),
                   torus(_u("_caracol_t"), 112, 44, centro=(xt, yt, zt), eixo="Y", segmentos=48, segmentos_tubo=16,
                         col=ct),
-                  cilindro(_u("_saida_t"), 62, 30, centro=(xt + s * 22, yt + 38, zt - 6), eixo="Y", col=ct)]
+                  # saída no centro, para trás (como num turbo de verdade)
+                  cilindro(_u("_saida_t"), 66, 22, centro=(xt, yt + 36, zt), eixo="Y", segmentos=48, col=ct),
+                  # entrada por baixo do caracol: bocal + flange parafusada onde o coletor chega
+                  cilindro(_u("_entrada_t"), 56, 28, centro=(s * 290, yt, zt - 84), eixo="X", segmentos=40, col=ct),
+                  caixa(_u("_flange_t"), 8, 74, 74, centro=(s * 276, yt, zt - 90), col=ct)]
+        for dy, dz in ((-26, -26), (26, -26), (-26, 26), (26, 26)):
+            pf = _parafuso(ct, 10, 5, centro=(s * (272 - 2.9), yt + dy, zt - 90 + dz), eixo="X")
+            if s > 0:
+                pf.data.transform(Matrix.Rotation(math.pi, 4, "Z"))      # cabeça virada para o lado do coletor
+            quente.append(pf)
         marca(juntar(f"Turbina_{letra}", quente, col=ct))
         marca(juntar(f"Turbo_Mancal_{letra}", [cilindro(_u("_mancal"), 64, (yt - 25) - (yc + 25),
                                                         centro=(xt, (yt - 25 + yc + 25) / 2, zt), eixo="Y", col=ct)],
@@ -2134,8 +2143,9 @@ def turbos_v8(col="Turbos", dentro_de="V8", centro=(0, 0, 150), virabrequim="Vir
         marca(rot)
         # downpipe: sai da turbina para trás, desce por fora e vai até a ponteira atrás do câmbio
         xd = s * 325
-        dp = tubo_curvo(_u("_downpipe"), [(xt + s * 22, yt + 45, zt - 6), (xt + s * 40, yt + 95, zt - 50),
-                                          (xd, 150, cz - 90), (xd, 420, cz - 130), (xd, 900, cz - 130)], 60, col=ct)
+        dp = tubo_curvo(_u("_downpipe"), [(xt, yt + 40, zt), (xt + s * 8, yt + 62, zt + 8), (s * 345, 15, zt + 10),
+                                          (s * 360, 110, cz - 30), (s * 345, 250, cz - 110), (xd, 450, cz - 130),
+                                          (xd, 900, cz - 130)], 60, col=ct)
         marca(juntar(f"Downpipe_{letra}", [dp], col=ct))
         pt = tubo(_u("_ponteira"), 82, 72, 70, centro=(xd, 930, cz - 130), eixo="Y", col=ct)
         pt = marca(juntar(f"Ponteira_{letra}", [pt], col=ct))
@@ -2621,7 +2631,8 @@ def letreiro_tampas(texto="BITURBO", col="Detalhes", dentro_de="V8", ys_a=(11, 1
         me = bpy.data.meshes.new_from_object(tmp.evaluated_get(dg), depsgraph=dg)
         bpy.data.objects.remove(tmp, do_unlink=True)
         bpy.data.curves.remove(cu)
-        me.transform(Matrix.Rotation(math.radians(90), 4, "Z"))    # lê ao longo do motor (eixo Y)
+        # lê ao longo do motor, de pé para quem olha a tampa pelo lado de fora (A: para a frente, B: para trás)
+        me.transform(Matrix.Rotation(math.radians(-90 if ang < 0 else 90), 4, "Z"))
         o = bpy.data.objects.new(_u("_letreiro_o"), me)
         c.objects.link(o)
         _no_banco(o, ang, y1 - 50, s_topo, 0, centro)
