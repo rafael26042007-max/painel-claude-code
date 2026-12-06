@@ -45,3 +45,10 @@
 | Renderizar vídeo sem o usuário pedir | Oferecer; prévia de 1 quadro se precisar mostrar |
 | Tirar várias fotos para ver o movimento | Números de `posicao_em`; o usuário aperta espaço no Blender |
 | Apagar e recriar peças para animar | Animar as peças que já existem |
+
+
+## Vídeo MP4 sai MUDO (faixa de áudio existe, mas em silêncio)
+Causa: `scene.render.use_sequencer = False`. O som colocado no sequenciador (strip de som) só é mixado no
+render quando o sequenciador está ligado. Ligue (`True`): se o sequenciador só tem som, a imagem continua vindo
+da cena 3D. Conserto sem renderizar de novo: juntar o WAV ao MP4 com ffmpeg
+(`ffmpeg -i video.mp4 -i som.wav -map 0:v -map 1:a -c:v copy -c:a aac video_com_som.mp4`).

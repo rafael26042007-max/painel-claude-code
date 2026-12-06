@@ -25,7 +25,7 @@ import math
 import bpy
 from mathutils import Matrix, Vector
 
-VERSAO = "1.5"
+VERSAO = "1.5.1"
 
 
 def mm(v):
@@ -1056,6 +1056,7 @@ def antes_e_depois(inicio_s=3.0, fim_s=5.5, linha=True, rotulos=True, nome="V8_a
         ng.links.new(corte.outputs["Image"], saida.inputs[0])
     cena.compositing_node_group = ng
     cena.render.use_compositing = True
+    cena.render.use_sequencer = True           # o som (no sequenciador) entra no MP4
     # a linha anda da esquerda (tudo "antes") para a direita (tudo "depois")
     for q, x in ((1, -0.02), (q0, -0.02), (q1, 1.02)):
         corte.inputs["Position"].default_value = (x, 0.5)
@@ -1260,7 +1261,9 @@ def video_vitrine_v8(formato="reels", segundos=15, fps=30, pasta="//video", nome
     ff.audio_codec, ff.audio_bitrate, ff.audio_channels, ff.audio_mixrate = "AAC", 192, "STEREO", 44100
     video = os.path.join(base, f"{nome}_{formato}.mp4")
     cena.render.filepath = video
-    cena.render.use_sequencer = False          # o sequenciador só tem som: a imagem vem da cena 3D
+    # TEM que ficar ligado: o som mora no sequenciador e, desligado, o MP4 sai MUDO.
+    # Como ele só tem som (nenhuma imagem), a imagem continua vindo da cena 3D + compositor.
+    cena.render.use_sequencer = True
     quadro(1)
     return {"video": video, "som": wav, "quadros": total, "fps": fps, "resolucao": f"{w_}x{h_}",
             "motor": info, "estimativa": f"~{total * 1.5 / 60:.0f}–{total * 3 / 60:.0f} min no EEVEE"}
