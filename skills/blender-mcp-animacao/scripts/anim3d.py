@@ -25,7 +25,7 @@ import math
 import bpy
 from mathutils import Matrix, Vector
 
-VERSAO = "1.3"
+VERSAO = "1.4"
 
 
 def mm(v):
@@ -597,15 +597,25 @@ def som_motor_v8(caminho, segundos=15, perfil=PERFIL_SHOW, taxa=44100, semente=7
     fase = np.cumsum(f_exp) / taxa
     idx = np.floor(fase).astype(np.int64)
     tau = (fase - idx) / f_exp                                        # s desde a última explosão
-    amp_cil = np.array([1.0, 0.82, 0.95, 0.78, 0.98, 0.86, 0.9, 0.8])
-    amp = amp_cil[idx % 8] * (0.85 + 0.3 * rng.random(idx.max() + 2)[idx])
-    decai = 55.0 + rpm * 0.018
+    # ordem das bancadas no escape como a de um V8 americano (E D E E D E D D): é o que dá o "ronco"
+    amp_cil = np.array([1.0, 0.72, 0.96, 1.0, 0.70, 0.98, 0.74, 0.71])
+    amp = amp_cil[idx % 8] * (0.9 + 0.2 * rng.random(idx.max() + 2)[idx])
     ruido = rng.standard_normal(n)
     ruido_g = np.convolve(ruido, np.ones(12) / 12, mode="same")        # ruído mais grave
-    estouro = np.exp(-tau * decai) * (np.sin(2 * np.pi * (70 + rpm * 0.012) * tau) * 0.7 + ruido_g * 2.2)
+    # cada explosão "toca" a ressonância do escape (3–4× a frequência das explosões) e some antes da próxima
+    f_res = 3.3 * f_exp + 110.0
+    decai = 2.2 * f_exp + 40.0
+    estouro = np.exp(-tau * decai) * (np.sin(2 * np.pi * f_res * tau) * 0.75
+                                      + 0.45 * np.sin(2 * np.pi * 1.6 * f_res * tau) + ruido_g * 0.35)
     escape = estouro * amp * ligado
+    # harmônicos das explosões (as "linhas" que sobem no espectro quando acelera)
+    harm = sum(c * np.sin(2 * np.pi * k * fase) for k, c in ((1, 0.35), (2, 0.5), (3, 0.42), (4, 0.3), (6, 0.15)))
+    escape += 0.22 * harm * ligado
     # ronco grave contínuo
-    ronco = 0.25 * np.sin(2 * np.pi * np.cumsum(f_exp / 2) / taxa) * ligado
+    ronco = 0.12 * np.sin(2 * np.pi * np.cumsum(f_exp / 2) / taxa) * ligado
+    # ronco de admissão quando acelera (ar entrando: ruído grave filtrado, cresce com a carga)
+    carga0 = np.clip((rpm - 1200) / 5000, 0, 1)
+    admissao = 0.25 * carga0 * np.convolve(ruido, np.ones(30) / 30, mode="same") * 6.0
     # turbo: assobio que sobe com a rotação (só com o motor acelerado)
     carga = np.clip((rpm - 1500) / 4500, 0, 1)
     carga = np.convolve(carga, np.ones(int(0.25 * taxa)) / int(0.25 * taxa), mode="same")
@@ -630,7 +640,7 @@ def som_motor_v8(caminho, segundos=15, perfil=PERFIL_SHOW, taxa=44100, semente=7
     arr = (~ligado) * (t > 0.05)
     arranque = arr * (0.08 * np.sin(2 * np.pi * np.cumsum(700 + 300 * np.clip(t / 0.4, 0, 1)) / taxa)
                       + 0.35 * np.exp(-tau * 30) * np.sin(2 * np.pi * 45 * tau))
-    sinal = escape + ronco + turbo + arranque
+    sinal = escape + ronco + turbo + arranque + admissao
     # passa-baixa leve (tira o chiado) e saturação suave
     nucleo = np.hanning(9)
     sinal = np.convolve(sinal, nucleo / nucleo.sum(), mode="same")
@@ -791,11 +801,153 @@ def _chave_visivel(o, quadro_n, visivel):
     o.keyframe_insert("hide_viewport", frame=quadro_n)
 
 
+def _chaves_rapidas(o, caminho, indice, quadros, valores):
+    """Grava muitas chaves de uma vez (bem mais rápido que keyframe_insert em cada quadro).
+    'o' pode ser objeto ou dado (luz); 'indice' None para propriedade simples."""
+    if indice is None:
+        o.keyframe_insert(caminho, frame=quadros[0])
+    else:
+        o.keyframe_insert(caminho, index=indice, frame=quadros[0])
+    ad = o.animation_data
+    act = ad.action
+    fcs = []
+    if hasattr(act, "layers"):
+        for camada in act.layers:
+            for faixa in camada.strips:
+                cb = faixa.channelbag(ad.action_slot)
+                if cb is not None:
+                    fcs.extend(cb.fcurves)
+    else:
+        fcs = list(act.fcurves)
+    fc = next(f for f in fcs if f.data_path == caminho and (indice is None or f.array_index == indice))
+    fc.keyframe_points.clear()
+    fc.keyframe_points.add(len(quadros))
+    co = []
+    for q, v in zip(quadros, valores):
+        co += [q, v]
+    fc.keyframe_points.foreach_set("co", co)
+    fc.keyframe_points.foreach_set("interpolation", [1] * len(quadros))     # 1 = LINEAR
+    fc.update()
+
+
+def _giro_por_quadro(virabrequim="Virabrequim"):
+    vira = obj(virabrequim)
+    fc = next((f for f in curvas(vira) if f.data_path == "rotation_euler" and f.array_index == 1), None)
+    cena = bpy.context.scene
+    q = list(range(cena.frame_start, cena.frame_end + 1))
+    if fc is None:
+        return q, [0.0] * len(q)
+    return q, [math.degrees(fc.evaluate(x)) for x in q]
+
+
+def animar_valvulas_v8(virabrequim="Virabrequim", centro=(0, 0, 150), curso=86, entre_centros=145):
+    """
+    Faz o TREM DE VÁLVULAS trabalhar e a COMBUSTÃO acontecer, quadro a quadro, seguindo o giro do virabrequim
+    (rode depois de animar o motor). Tuchos sobem nos cames, varetas empurram os balancins, válvulas abrem e
+    fecham; a chama de cada cilindro acende logo depois do PMS de explosão e acompanha o pistão descendo.
+    Usa as peças e propriedades criadas pela mcp3d (comando_valvulas_v8, chamas_v8).
+    """
+    import mcp3d as m3
+    V = m3.VALV
+    quadros, giros = _giro_por_quadro(virabrequim)
+    C0 = Vector(centro)
+    zc = V["z_comando"]
+    pecas = [o for o in bpy.data.objects if o.get("valv_papel")]
+    for o in pecas:
+        o.animation_data_clear()
+    braco_v, braco_p = V["piv_lado"], V["push_lado"] - V["piv_lado"]
+    for o in pecas:
+        ang, yv, bico, dentro = o["valv_ang"], o["valv_y"], o["valv_bico"], o["valv_dentro"]
+        u = _direcao(ang)
+        papel = o["valv_papel"]
+        hs = [m3.levante_tucho(bico + g / 2.0, ang) + 0.4 for g in giros]    # o comando gira a metade (+ folga)
+        psi = [math.asin(min(0.95, max(0.0, h - 0.4 - V["r_base"]) / braco_p)) for h in hs]
+        if papel == "tucho":
+            pos = [Vector((0, yv, zc)) + u * h for h in hs]
+            for i in range(3):
+                _chaves_rapidas(o, "location", i, quadros, [mm(p[i]) for p in pos])
+        elif papel == "balancim":
+            _chaves_rapidas(o, "rotation_euler", 1, quadros, [math.radians(ang) - dentro * p for p in psi])
+        elif papel == "valvula":
+            base = m3._ponto_banco(ang, yv, V["s_ponta_valv"], 0, centro)
+            pos = [base - u * (braco_v * math.sin(p)) for p in psi]
+            for i in range(3):
+                _chaves_rapidas(o, "location", i, quadros, [mm(p_[i]) for p_ in pos])
+        elif papel == "vareta":
+            topo = [Vector((0, yv, zc)) + u * (h + V["tucho_comp"] - 4) for h in hs]
+            ponta = [m3._ponto_banco(ang, yv, V["s_balancim"] - 4 + braco_p * math.sin(p),
+                                     dentro * (V["piv_lado"] + braco_p * math.cos(p)), centro) for p in psi]
+            for i in range(3):
+                _chaves_rapidas(o, "location", i, quadros, [mm(t[i]) for t in topo])
+            _chaves_rapidas(o, "rotation_euler", 1, quadros,
+                            [math.atan2((b - t).x, (b - t).z) for t, b in zip(topo, ponta)])
+    # chamas: acendem nos 90° depois do PMS de explosão; altura = do pistão até a câmara
+    for o in [o for o in bpy.data.objects if o.get("chama_cil")]:
+        nome = o["chama_cil"]
+        ang = -45.0 if nome[0] == "A" else 45.0
+        moente = [0, 180, 180, 0][int(nome[1]) - 1]
+        pms = V["pms"][nome]
+        brilho, altura = [], []
+        for g in giros:
+            fase = (g - pms) % 720.0
+            brilho.append(math.exp(-fase / 22.0) if fase < 90 else 0.0)
+            C = C0.copy()
+            M = C + _direcao(moente + g) * (curso / 2)
+            pino, _ = _pino_e_biela(C, M, ang, entre_centros)
+            s_pino = (pino - C).dot(_direcao(ang))
+            altura.append(max(0.5, (V["s_sede"] - 1) - (s_pino + 30)))
+        if o.type == "MESH":
+            _chaves_rapidas(o, '["chama"]', None, quadros, brilho)
+            _chaves_rapidas(o, "scale", 2, quadros, altura)
+        else:
+            o.data.animation_data_clear()
+            _chaves_rapidas(o.data, "energy", None, quadros, [60.0 * b for b in brilho])
+    return {"pecas": len(pecas), "quadros": len(quadros)}
+
+
+def conferir_valvulas_v8(passo=3):
+    """Confere, quadro a quadro, se alguma VÁLVULA encosta num PISTÃO e se algum TUCHO entra no CAME.
+    Imprime e devolve a lista de problemas (vazia = tudo certo)."""
+    from mathutils.bvhtree import BVHTree
+    cena = bpy.context.scene
+    valvulas = [o for o in bpy.data.objects if o.get("valv_papel") == "valvula"]
+    tuchos = [o for o in bpy.data.objects if o.get("valv_papel") == "tucho"]
+    pistoes = [o for o in bpy.data.objects if o.name.endswith("_Pistao")]
+    cmd = obj("Comando_Valvulas")
+    probs = []
+    for q in range(cena.frame_start, cena.frame_end + 1, passo):
+        cena.frame_set(q)
+        dg = bpy.context.evaluated_depsgraph_get()
+
+        def arv(o):
+            ev = o.evaluated_get(dg)
+            me = ev.to_mesh()
+            t = BVHTree.FromPolygons([o.matrix_world @ v.co for v in me.vertices], [tuple(p.vertices) for p in me.polygons])
+            ev.to_mesh_clear()
+            return t
+        ap = {p.name: arv(p) for p in pistoes}
+        for v in valvulas:
+            tv = arv(v)
+            for n, tp in ap.items():
+                if tv.overlap(tp):
+                    probs.append((q, v.name, n))
+        tc = arv(cmd)
+        for t in tuchos:
+            if t.name and arv(t).overlap(tc):
+                probs.append((q, t.name, "Comando_Valvulas"))
+    print(f"[valvulas] {len(probs)} problema(s)" + (" → OK" if not probs else " → VERIFICAR"), probs[:10])
+    return probs
+
+
 # Roteiro da "pessoa filmando" (s, ângulo em volta do motor em graus, distância mm, altura mm).
 # Ângulo 0 = de frente; 90 = lado direito (B). Valores para o vídeo de 15 s (esticados para outra duração).
 ROTEIRO_MAO = [(0.0, 120, 2100, 780), (3.5, 60, 1900, 760), (6.0, 18, 1700, 720), (7.2, 2, 1500, 680),
-               (8.6, -6, 1250, 620), (11.0, -16, 1220, 610), (12.4, -45, 1600, 700), (15.0, -100, 2100, 780)]
-ABRE_FECHA_MAO = (7.4, 12.0)          # segundos em que a frente some e volta (câmera de frente)
+               (8.6, -6, 1250, 620), (10.8, -16, 1220, 610), (12.4, -95, 1250, 640), (14.0, -122, 1300, 680),
+               (15.0, -135, 1900, 800)]
+# para onde a "pessoa" aponta (deslocamento do alvo em mm): pistões, depois o CÂMBIO aberto
+ALVO_MAO = [(0.0, 0, 0, 0), (7.0, 0, 0, 0), (8.6, 0, -60, 30), (10.8, 0, -60, 30), (12.4, 0, 250, 20),
+            (14.0, 0, 280, 10), (15.0, 0, 120, 0)]
+ABRE_FECHA_MAO = (7.4, 14.3)          # a frente (e a tampa do câmbio) somem e voltam
 
 
 def camera_na_mao(alvo=(0, 400, 120), roteiro=ROTEIRO_MAO, segundos=15, fps=30, lente=26, tremor=1.0,
@@ -828,9 +980,9 @@ def camera_na_mao(alvo=(0, 400, 120), roteiro=ROTEIRO_MAO, segundos=15, fps=30, 
         chave(piv, q, rot=(0, 0, ang))
         chave(base, q, local=(0, -dist, alt))
     interpolacao([piv, base], "BEZIER")
-    # a mira também passeia um pouco (a pessoa não aponta sempre no mesmo ponto)
-    for i, (dx, dz) in enumerate(((0, 0), (40, 20), (-20, 60), (10, 10), (-30, -10))):
-        chave(mira, 1 + round(i / 4 * segundos * fps), local=(alvo[0] + dx, alvo[1] - dx, alvo[2] + dz))
+    # a mira segue o roteiro (motor → pistões → câmbio aberto) e passeia um pouco
+    for t, dx, dy, dz in ALVO_MAO:
+        chave(mira, 1 + round(t * k * fps), local=(alvo[0] + dx, alvo[1] + dy, alvo[2] + dz))
     interpolacao(mira, "BEZIER")
     cam = cena.camera
     if cam is None:
@@ -889,6 +1041,8 @@ def video_vitrine_v8(formato="reels", segundos=15, fps=30, pasta="//video", nome
     # motor
     angs = [0, 180, 180, 0]
     info = animar_motor_rpm(cilindros_por_nome(angs), segundos, fps)
+    if any(o.get("valv_papel") for o in bpy.data.objects):
+        info["valvulas"] = animar_valvulas_v8()
     vertical = formato == "reels"
     if camera == "mao":
         cam = camera_na_mao(alvo=(alvo[0], alvo[1], alvo[2] + 60), segundos=segundos, fps=fps,

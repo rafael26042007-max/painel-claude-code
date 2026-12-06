@@ -171,3 +171,9 @@ O que ela monta:
 
 Render (avise o usuário ANTES): feche Ollama/Painel e programas pesados (placa de vídeo dividida congela o
 PC), deixe a vista 3D em Solid e use Render → Render Animation (Ctrl+F12). 450 quadros ≈ 10–25 min.
+
+Desde a 1.4: com o trem de válvulas da modelagem (receita 10), o vídeo também anima **válvulas, tuchos,
+varetas, balancins e a chama de cada cilindro** (`animar_valvulas_v8`), e a "pessoa filmando" mostra os pistões
+pela frente e depois anda até o **câmbio aberto** (`ROTEIRO_MAO`, `ALVO_MAO`, `ABRE_FECHA_MAO`).
+O som tem harmônicos das explosões (como um V8 de verdade num dinamômetro), ronco de admissão, assobio do
+turbo e o "psssh tu-tu-tu" do alívio.

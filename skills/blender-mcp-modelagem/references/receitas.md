@@ -440,8 +440,12 @@ m.oficina_biturbo_v8()
 | Escape indo para os turbos (com parafusos nas flanges) | `detalhes_v8(turbo=True)` | Detalhes / Coletores |
 | Distribuidor + 8 cabos de vela, correia + bomba d'água + alternador, motor de arranque, filtro de óleo | `perifericos_v8()` | Perifericos |
 | Radiador, mangueiras, termostato, ventoinha | `radiador_v8()` | Radiador |
-| Sino com embreagem, caixa cortada, eixos e 5 pares de engrenagens | `cambio_v8()` | Transmissao (tampa em Carcaca_Frente) |
+| Câmbio: sino em cone com flange parafusada, caixa com nervuras, tampa lateral, torre de engate com coifa, interruptor de ré com chicote, rabeta com flange e coxim; dentro: embreagem, eixos, 5 pares de engrenagens, sincronizadores e garfos | `cambio_v8()` | Transmissao (metade de cima em Carcaca_Frente) |
 | Biturbo na frente (estilo Banks), intercooler em cima, downpipes e ponteiras | `turbos_v8()` | Turbos |
+| Comando de válvulas (16 cames com fase certa), engrenagens 21:42 e corrente de distribuição, tuchos, varetas, balancins e válvulas com mola | `comando_valvulas_v8()` | Trem_Valvulas |
+| Paredes e capas de mancal com parafusos, bomba de óleo com pescador | `mancais_bomba_oleo_v8()` | Bloco |
+| Bicos injetores e flautas de combustível | `injetores_v8()` | Admissao |
+| Chama da combustão em cada cilindro + luz laranja | `chamas_v8()` | Combustao |
 | Oficina realista: paredes de bloco, porta de enrolar, vigas, elevador, guincho de motor, compressor, extintor, faixas no chão, bancada, armário, estante, pneus, tambor, cavalete com mãos-francesas e rodízios | `oficina()` | Oficina (fora do V8) |
 
 O que gira, e como: polias, ventoinha, engrenagens, eixos e rotores dos turbos usam `girar_com(obj, razao)`
@@ -453,3 +457,10 @@ Esperado: `[encostos] … 0 encosto(s) → OK`. A oficina esconde a coleção Es
 Dica de boolean (aprendida aqui): peças com faces no MESMO plano (fundo da carcaça = fundo do trilho, topo do
 gomo = deck) deixam arestas abertas. Afaste 0,3–0,6 mm. Para muitas uniões, `_resolver` junta tudo e faz um
 boolean só com auto-interseção.
+
+**Trem de válvulas (receita 10):** `VALV` guarda a geometria (comando em z = 262, cames com raio base 24 e
+levante 7, válvulas a ±24 mm do cilindro) e o **PMS de explosão** de cada cilindro (virabrequim plano:
+B1 45°, A2 135°, B2 225°, A1 315°, B4 405°, A3 495°, B3 585°, A4 675°). Pico do escape 255° e da admissão
+470° depois do PMS; o came gira a metade, então o bico do came = ângulo da bancada − pico/2.
+As peças móveis só trabalham depois de `anim3d.animar_valvulas_v8()` (o vídeo já chama).
+Confira com `anim3d.conferir_valvulas_v8()` (válvula × pistão, tucho × came).

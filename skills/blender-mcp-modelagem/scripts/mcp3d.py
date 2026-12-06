@@ -27,7 +27,7 @@ import bmesh
 import bpy
 from mathutils import Matrix, Vector
 
-VERSAO = "1.6"
+VERSAO = "1.7"
 
 
 def mm(valor):
@@ -1063,6 +1063,8 @@ def encostos(moveis, fixos, quadros=None):
 # Peças criadas por estas funções recebem a marca _MARCA: rodar de novo APAGA e refaz (não duplica).
 
 _MARCA = "mcp3d_detalhe_v8"
+AVANCO_FRENTE = 14        # mm: tampa da distribuição, polias, correia e ventoinha vão 14 mm para a frente
+                          # para caber a corrente de distribuição entre o bloco e a tampa
 _cont_nomes = [0]
 
 
@@ -1188,7 +1190,16 @@ def detalhes_v8(col_tras="Detalhes", col_coletores="Coletores", col_frente="Carc
     juntas = []
     for _, ang, _ys in bancos:
         j = caixa(_u("_junta"), largura + 3, comp + 3, 1.6, col=ct)
-        juntas.append(_no_banco(j, ang, ym, deck, 0, centro))
+        _no_banco(j, ang, ym, deck, 0, centro)
+        furos_j = [cilindro(_u("_furo_junta"), diametro + 2, 4, col=ct) for _y in _ys]
+        for f_, yy in zip(furos_j, _ys):
+            _no_banco(f_, ang, yy, deck, 0, centro)
+        for f_ in _furos_varetas(ct, ys_a, ys_b, angulo_banco, centro):
+            if (f_.location.x < 0) == (ang < 0):
+                furos_j.append(f_)
+            else:
+                apagar(f_)                                  # é da outra bancada
+        juntas.append(_resolver(_u("_junta_f"), [j], furos_j, ct))
     guarda("Juntas_Cabecote", juntas, ct)
 
     # --- tampa de válvulas: flange, parafusos, aletas, tampa de óleo ----------------------
@@ -1197,7 +1208,10 @@ def detalhes_v8(col_tras="Detalhes", col_coletores="Coletores", col_frente="Carc
     ys_paraf = [ym - comp_tampa / 2 + 20 + i * (comp_tampa - 40) / 7 for i in range(8)]
     for _, ang, _ys in bancos:
         f = caixa(_u("_flange"), largura - 2, comp_tampa + 12, 4, col=ct)
-        flanges.append(_no_banco(f, ang, ym, s_cab + 2, 0, centro))
+        _no_banco(f, ang, ym, s_cab + 2, 0, centro)
+        vao = caixa(_u("_vao_flange"), largura - 12, comp_tampa + 2, 8, col=ct)   # vazada: varetas e molas passam
+        _no_banco(vao, ang, ym, s_cab + 2, 0, centro)
+        flanges.append(_resolver(_u("_flange_v"), [f], [vao], ct))
         for yy in ys_paraf:
             for lado in (-50, 50):
                 pf = _parafuso(ct, 7, 4)
@@ -1314,13 +1328,14 @@ def detalhes_v8(col_tras="Detalhes", col_coletores="Coletores", col_frente="Carc
     guarda("Coletor_Admissao", pecas, cc)
 
     # --- tampa da distribuição (só existe na frente) ---------------------------------------
-    perfil = [(-70, z_trilho + 12), (70, z_trilho + 12), (95, cz - 30), (95, cz + 40),
-              (55, cz + 108), (-55, cz + 108), (-95, cz + 40), (-95, cz - 30)]
-    td = perfil_extrudado("Tampa_Distribuicao_Frente", perfil, 8, centro=(0, y0 - 4, 0), plano="XZ", col=cf)
-    furo(td, 46, 20, (cx, y0 - 4, cz), eixo="Y")
-    ptd = [_parafuso(cf, 8, 4, centro=(xx, y0 - 8 - 2.4, zz), eixo="Y")
+    av = AVANCO_FRENTE
+    perfil = [(-70, z_trilho + 12), (70, z_trilho + 12), (95, cz - 30), (95, cz + 40), (80, cz + 150),
+              (55, cz + 195), (-55, cz + 195), (-80, cz + 150), (-95, cz + 40), (-95, cz - 30)]   # cobre a corrente
+    td = perfil_extrudado("Tampa_Distribuicao_Frente", perfil, 8, centro=(0, y0 - 4 - av, 0), plano="XZ", col=cf)
+    furo(td, 46, 20, (cx, y0 - 4 - av, cz), eixo="Y")
+    ptd = [_parafuso(cf, 8, 4, centro=(xx, y0 - 8 - av - 2.4, zz), eixo="Y")
            for xx, zz in ((-80, z_trilho + 45), (80, z_trilho + 45), (-85, cz + 35), (85, cz + 35),
-                          (-45, cz + 95), (45, cz + 95))]
+                          (-80, cz + 140), (80, cz + 140), (-40, cz + 185), (40, cz + 185))]
     for o in ptd:
         o.rotation_euler = (0, 0, math.pi)
     ptd = juntar("Parafusos_Distribuicao_Frente", ptd, col=cf)
@@ -1331,9 +1346,9 @@ def detalhes_v8(col_tras="Detalhes", col_coletores="Coletores", col_frente="Carc
     vb = obj(virabrequim)
     bpy.context.view_layer.update()
     vy0, vy1 = [v.y * 1000 for v in _caixa_mundo(vb)][0], [v.y * 1000 for v in _caixa_mundo(vb)][1]
-    pol = [cilindro(_u("_ponta_eixo"), 40, (vy0 + 0.5) - (y0 - 17), centro=(cx, ((vy0 + 0.5) + (y0 - 17)) / 2, cz),
+    pol = [cilindro(_u("_ponta_eixo"), 40, (vy0 + 0.5) - (y0 - 17 - av), centro=(cx, ((vy0 + 0.5) + (y0 - 17 - av)) / 2, cz),
                     eixo="Y", col=cg)]
-    yp = y0 - 15
+    yp = y0 - 15 - av
     pol += _anel_escalonado(cg, yp, yp - 30, (cx, cz),
                             [(150, 120, 3)] + [(150, 120, 3), (138, 120, 3)] * 4 + [(150, 120, 3)])
     pol.append(tubo(_u("_alma"), 122, 50, 8, centro=(cx, yp - 15, cz), eixo="Y", col=cg))
@@ -1534,8 +1549,18 @@ REGRAS_MATERIAL_V8 = [
     (lambda n: n in ("Correia", "Mangueiras"), "borracha"),
     (lambda n: n == "Filtro_Oleo", "tinta_azul"),
     (lambda n: n == "Embreagem", "aco_usinado"),
+    (lambda n: n.startswith("Sincronizador_"), "aco_polido"),
+    (lambda n: n == "Garfos_Engate", "latao"),
     (lambda n: n.startswith("Eixo_"), "aco_polido"),
-    (lambda n: n.startswith("Engrenagem_"), "aco_forjado"),
+    (lambda n: n.startswith("Engrenagem_") or n in ("Comando_Valvulas", "Cubo_Comando"), "aco_forjado"),
+    (lambda n: n == "Corrente_Distribuicao", "aco_escuro"),
+    (lambda n: n.startswith("Tucho_") or n.startswith("Vareta_") or n.startswith("Valvula_"), "aco_polido"),
+    (lambda n: n.startswith("Balancim_"), "aco_usinado"),
+    (lambda n: n in ("Pedestais_Balancim", "Parafusos_Mancal", "Pescador_Oleo"), "aco_zincado"),
+    (lambda n: n in ("Mancais_Bloco", "Capas_Mancal"), "ferro_fundido"),
+    (lambda n: n == "Bomba_Oleo", "aluminio_fundido"),
+    (lambda n: n == "Bicos_Injetores", "tinta_preta"),
+    (lambda n: n == "Flautas_Combustivel", "tinta_vermelha"),
     (lambda n: n.startswith("Turbina_") or n.startswith("Downpipe_"), "escape"),
     (lambda n: n.startswith("Compressor_") or n.startswith("Pressurizacao_") or n.startswith("Turbo_Mancal"),
      "aluminio_polido"),
@@ -1745,8 +1770,9 @@ def perifericos_v8(col="Perifericos", dentro_de="V8", ys_a=(11, 111, 211, 311), 
         return o
 
     # --- distribuidor (atrás do coletor, no meio do V) -------------------------------------
-    yd, z_base, z_tampa = 375, cz + 80, cz + 242      # base 2,6 mm acima do contrapeso mais alto
+    yd, z_base, z_tampa = 392, cz + 206, cz + 248     # acima dos tuchos de trás e da flange do sino
     d_ = [cilindro(_u("_dist"), 56, z_tampa - z_base, centro=(cx, yd, (z_base + z_tampa) / 2), col=cp),
+          cilindro(_u("_dist_pescoco"), 30, z_base - (cz + 148), centro=(cx, yd - 5, (z_base + cz + 148) / 2), col=cp),
           cilindro(_u("_dist_tampa"), 80, 30, centro=(cx, yd, z_tampa + 15), segmentos=48, col=cp),
           cilindro(_u("_dist_centro"), 12, 20, centro=(cx, yd, z_tampa + 40), segmentos=16, col=cp)]
     torres = posicoes_circulo(8, 58, centro=(cx, yd, z_tampa + 37), plano="XY", angulo_inicial=22.5)
@@ -1774,17 +1800,18 @@ def perifericos_v8(col="Perifericos", dentro_de="V8", ys_a=(11, 111, 211, 311), 
     marca(juntar("Cabos_Vela", cabos, col=cp))
 
     # --- frente: polia da bomba d'água, alternador, correia ---------------------------------
-    y_corr, larg_corr = -68, 22                     # plano da correia: y de -68 a -90
+    av = AVANCO_FRENTE
+    y_corr, larg_corr = -68 - av, 22                # plano da correia (atrás dela fica a corrente de distribuição)
     c_vira, r_vira = (cx, cz), 75
     c_bomba, r_bomba = (cx, cz + 130), 50
     c_alt, r_alt = (cx - 175, cz - 40), 35
-    caixa_bomba = caixa(_u("_caixa_bomba"), 120, 12, 70, centro=(cx, y0 - 5, cz + 115), col=cp)
-    bico = cilindro(_u("_bico_bomba"), 32, 30, centro=(cx + 70, y0 - 5, cz + 105), eixo="X", col=cp)
+    caixa_bomba = caixa(_u("_caixa_bomba"), 120, 12, 70, centro=(cx, y0 - 5 - av, cz + 115), col=cp)
+    bico = cilindro(_u("_bico_bomba"), 32, 30, centro=(cx + 70, y0 - 13 - av, cz + 105), eixo="X", col=cp)
     marca(juntar("Bomba_Agua", [caixa_bomba, bico], col=cp))
     pb = marca(_polia("Polia_Bomba", cp, c_bomba, y_corr, larg_corr, 2 * r_bomba))
     girar_com(pb, r_vira / r_bomba, virabrequim)
-    alt = [cilindro(_u("_alt"), 110, 90, centro=(c_alt[0], -15, c_alt[1]), eixo="Y", segmentos=48, col=cp),
-           cilindro(_u("_alt_frente"), 96, 6, centro=(c_alt[0], -63, c_alt[1]), eixo="Y", segmentos=48, col=cp),
+    alt = [cilindro(_u("_alt"), 110, 104, centro=(c_alt[0], -22, c_alt[1]), eixo="Y", segmentos=48, col=cp),
+           cilindro(_u("_alt_frente"), 96, 6, centro=(c_alt[0], -63 - av, c_alt[1]), eixo="Y", segmentos=48, col=cp),
            caixa(_u("_alt_suporte"), 30, 40, 40, centro=(c_alt[0] + 68, -20, c_alt[1]), col=cp)]
     for k in range(10):                                    # aletas de ventilação em volta
         a_ = 2 * math.pi * k / 10
@@ -1854,7 +1881,8 @@ def radiador_v8(col="Radiador", dentro_de="V8", centro=(0, 0, 150), virabrequim=
                cilindro(_u("_bocal_baixo"), 36, 34, centro=(cx + 150, yr + 35, cz - 90), eixo="Y", col=cr)]
     marca(juntar("Radiador_Tanques", tanques, col=cr))
     # defletor (coifa) em volta da ventoinha, do radiador até perto das pás
-    coifa = tubo(_u("_coifa"), 344, 332, (-108) - (yr + 15), centro=(cx, ((yr + 15) + (-108)) / 2, cz + 130), eixo="Y",
+    av = AVANCO_FRENTE
+    coifa = tubo(_u("_coifa"), 344, 332, (-108 - av) - (yr + 15), centro=(cx, ((yr + 15) + (-108 - av)) / 2, cz + 130), eixo="Y",
                  segmentos=96, col=cr)
     placa = caixa(_u("_placa_coifa"), 500, 4, 380, centro=(cx, yr + 17, cz + 110), col=cr)
     boolean(placa, cilindro(_u("_furo_coifa"), 334, 20, centro=(cx, yr + 17, cz + 130), eixo="Y", segmentos=96, col=cr))
@@ -1866,11 +1894,11 @@ def radiador_v8(col="Radiador", dentro_de="V8", centro=(0, 0, 150), virabrequim=
     m1 = tubo_curvo(_u("_mang"), [(cx, -45, cz + 262), (cx - 30, -75, cz + 300), (cx - 150, yr + 48, cz + 310),
                                    (cx - 150, yr + 32, cz + 310)], 36, col=cr)
     m2 = tubo_curvo(_u("_mang"), [(cx + 150, yr + 32, cz - 90), (cx + 150, yr + 70, cz - 45), (cx + 120, -70, cz + 60),
-                                   (cx + 85, -54, cz + 105), (cx + 75, -54, cz + 105)], 36, col=cr)
+                                   (cx + 85, -62 - av, cz + 105), (cx + 75, -62 - av, cz + 105)], 36, col=cr)
     marca(juntar("Mangueiras", [m1, m2], col=cr))
     # ventoinha na frente da polia da bomba (gira junto com ela)
     c_v = (cx, cz + 130)
-    yv = -125
+    yv = -125 - av
     pas = [cilindro(_u("_cubo_vent"), 80, 14, centro=(c_v[0], yv, c_v[1]), eixo="Y", col=cr),
            cilindro(_u("_espacador"), 50, 34, centro=(c_v[0], yv + 22, c_v[1]), eixo="Y", col=cr)]
     for k in range(7):
@@ -1885,6 +1913,29 @@ def radiador_v8(col="Radiador", dentro_de="V8", centro=(0, 0, 150), virabrequim=
     _no_eixo(v, (c_v[0], yv, c_v[1]))
     girar_com(v, 75 / 50, virabrequim)
     return feitas
+
+
+def _cone_oco(nome, r1_ext, r2_ext, r1_int, r2_int, y_a, y_b, centro_xz, col, segmentos=96):
+    """Tronco de cone OCO ao longo de Y (sino, rabeta): raios externos/internos no começo (y_a) e no fim (y_b)."""
+    cx, cz = centro_xz
+    bm = bmesh.new()
+    an = []
+    for r_e, r_i, y in ((r1_ext, r1_int, y_a), (r2_ext, r2_int, y_b)):
+        ext, int_ = [], []
+        for k in range(segmentos):
+            a_ = 2 * math.pi * k / segmentos
+            ext.append(bm.verts.new((mm(cx + r_e * math.cos(a_)), mm(y), mm(cz + r_e * math.sin(a_)))))
+            int_.append(bm.verts.new((mm(cx + r_i * math.cos(a_)), mm(y), mm(cz + r_i * math.sin(a_)))))
+        an.append((ext, int_))
+    (e0, i0), (e1, i1) = an
+    for k in range(segmentos):
+        j = (k + 1) % segmentos
+        bm.faces.new((e0[k], e0[j], e1[j], e1[k]))
+        bm.faces.new((i0[j], i0[k], i1[k], i1[j]))
+        bm.faces.new((e0[j], e0[k], i0[k], i0[j]))
+        bm.faces.new((e1[k], e1[j], i1[j], i1[k]))
+    bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+    return _objeto_de_bmesh(nome, bm, col)
 
 
 def cambio_v8(col="Transmissao", col_tampa="Carcaca_Frente", dentro_de="V8", centro=(0, 0, 150), y_inicio=404,
@@ -1908,34 +1959,63 @@ def cambio_v8(col="Transmissao", col_tampa="Carcaca_Frente", dentro_de="V8", cen
         return o
 
     z_sec = cz - 85                                   # eixo secundário (85 mm abaixo)
-    y_sino1, y_cx0, y_cx1, y_rab1 = y_inicio + 76, y_inicio + 76, y_inicio + 316, y_inicio + 436
-    # sino (casca) e caixa (casca em volta dos dois eixos)
-    sino = tubo(_u("Cambio_Sino"), 364, 344, y_sino1 - y_inicio, centro=(cx, (y_inicio + y_sino1) / 2, cz), eixo="Y",
-                segmentos=96, col=ct)
-    parede_sino = tubo(_u("_parede_sino"), 364, 40, 8, centro=(cx, y_sino1 - 4, cz), eixo="Y", segmentos=96, col=ct)
-    sino = juntar("Cambio_Sino", [sino, parede_sino], col=ct)
-    circ_out = [((cx, cz), 72), ((cx, z_sec), 76)]
-    circ_in = [((cx, cz), 66), ((cx, z_sec), 70)]
-    caixa_c = perfil_extrudado("Cambio_Caixa", _envoltoria_circulos(circ_out, 64), y_cx1 - y_cx0,
-                               centro=(0, (y_cx0 + y_cx1) / 2, 0), plano="XZ", col=ct)
-    oco = perfil_extrudado(_u("_oco_cx"), _envoltoria_circulos(circ_in, 64), y_cx1 - y_cx0 - 16,
-                           centro=(0, (y_cx0 + y_cx1) / 2, 0), plano="XZ", col=ct)
-    boolean(caixa_c, oco)
-    for k in range(5):                                # nervuras por fora da caixa
-        yk = y_cx0 + 30 + k * 45
-        anel = perfil_extrudado(_u("_nerv_cx"), _envoltoria_circulos([((cx, cz), 76), ((cx, z_sec), 80)], 64), 5,
-                                centro=(0, yk, 0), plano="XZ", col=ct)
-        boolean(anel, perfil_extrudado(_u("_nerv_oco"), _envoltoria_circulos(circ_out, 64), 7,
-                                       centro=(0, yk, 0), plano="XZ", col=ct))
-        caixa_c = juntar("Cambio_Caixa", [caixa_c, anel], col=ct)
-    alavanca = [cilindro(_u("_torre_alav"), 50, 30, centro=(cx, y_cx0 + 150, cz + 85), col=ct),
-                cilindro(_u("_alavanca"), 14, 220, centro=(cx, y_cx0 + 150, cz + 200), col=ct),
-                esfera(_u("_manopla"), 40, centro=(cx, y_cx0 + 150, cz + 315), col=ct)]
-    caixa_c = juntar("Cambio_Caixa", [caixa_c] + alavanca, col=ct)
-    rab = juntar("Cambio_Rabeta", [cilindro(_u("_rabeta"), 90, y_rab1 - y_cx1, centro=(cx, (y_cx1 + y_rab1) / 2, cz),
-                                            eixo="Y", col=ct),
-                                   cilindro(_u("_flange_saida"), 110, 12, centro=(cx, y_rab1 + 6, cz), eixo="Y", col=ct)],
-                 col=ct)
+    y_sino1 = y_inicio + 116                          # sino: flange + cilindro + cone até a caixa
+    y_cx0, y_cx1, y_rab1 = y_sino1, y_sino1 + 220, y_sino1 + 340
+    # --- SINO: flange parafusada no bloco, parte reta em volta do volante, cone até a caixa ---------
+    sino = [tubo(_u("_flange_sino"), 404, 344, 10, centro=(cx, y_inicio + 5, cz), eixo="Y", segmentos=96, col=ct),
+            tubo(_u("_sino_reto"), 370, 344, 50, centro=(cx, y_inicio + 35, cz), eixo="Y", segmentos=96, col=ct),
+            _cone_oco(_u("_sino_cone"), 185, 112, 172, 100, y_inicio + 60, y_sino1, (cx, cz), ct),
+            tubo(_u("_parede_sino"), 230, 40, 8, centro=(cx, y_sino1 - 4, cz), eixo="Y", segmentos=64, col=ct)]
+    for k in range(8):                                # nervuras do sino
+        a_ = math.radians(22.5 + 45 * k)
+        nv = caixa(_u("_nerv_sino"), 6, 56, 14, col=ct)
+        nv.rotation_euler = (0, a_, 0)
+        nv.location = _vec_mm((cx + 188 * math.sin(a_), y_inicio + 40, cz + 188 * math.cos(a_)))
+        sino.append(nv)
+    for px, _py, pz in posicoes_circulo(12, 384, centro=(cx, 0, cz), plano="XZ", angulo_inicial=15):
+        sino.append(_parafuso(ct, 12, 6, centro=(px, y_inicio + 10 + 3.4, pz), eixo="Y"))
+    sino.append(cilindro(_u("_aloj_arranque"), 84, 40, centro=(cx - 155, y_inicio + 20, cz - 127), eixo="Y", col=ct))
+    sino = juntar("Cambio_Sino", sino, col=ct)
+    # --- CAIXA: casca em volta dos dois eixos, com nervuras, tampa lateral, torre de engate ---------
+    def casca(r_ext, y_a, y_b, nome_):
+        c_ = perfil_extrudado(nome_, _envoltoria_circulos([((cx, cz), r_ext), ((cx, z_sec), r_ext + 4)], 64), y_b - y_a,
+                              centro=(0, (y_a + y_b) / 2, 0), plano="XZ", col=ct)
+        return c_
+    ym_c = y_cx0 + 130
+    pecas = [casca(80, y_cx0, ym_c, _u("_casca1")), casca(76, ym_c - 0.5, y_cx1, _u("_casca2"))]
+    for yk in (y_cx0 + 30, y_cx0 + 70, y_cx0 + 110, y_cx0 + 160, y_cx0 + 200):
+        pecas.append(casca(84 if yk < ym_c else 80, yk - 3, yk + 3, _u("_nerv_cx")))
+    for sx in (-1, 1):                                # nervuras compridas nas laterais
+        pecas.append(caixa(_u("_nerv_long"), 8, 200, 10, centro=(cx + sx * 84, (y_cx0 + y_cx1) / 2, cz - 40), col=ct))
+    pecas.append(caixa(_u("_tampa_lat"), 8, 150, 96, centro=(cx + 86, y_cx0 + 110, cz - 50), col=ct))
+    for dy in (-60, 0, 60):
+        for dz in (-38, 38):
+            pf = _parafuso(ct, 9, 5, centro=(cx + 90 + 2.9, y_cx0 + 110 + dy, cz - 50 + dz), eixo="X")
+            pecas.append(pf)
+    pecas.append(_parafuso(ct, 17, 7, centro=(cx, y_cx0 + 150, z_sec - 84 - 3.9), eixo="Z"))       # bujão
+    pecas[-1].rotation_euler = (math.pi, 0, 0)
+    pecas.append(_parafuso(ct, 17, 7, centro=(cx - 84 - 3.9, y_cx0 + 170, cz - 20), eixo="X"))     # abastecimento
+    pecas[-1].rotation_euler = (0, 0, math.pi)
+    # torre de engate + coifa sanfonada + alavanca
+    yt = y_cx0 + 95
+    pecas += [caixa(_u("_torre"), 90, 120, 36, centro=(cx, yt, cz + 82), col=ct),
+              cilindro(_u("_base_coifa"), 86, 8, centro=(cx, yt, cz + 104), segmentos=48, col=ct)]
+    for k in range(6):
+        pecas.append(torus(_u("_coifa_g"), 72 - 7 * k, 9, centro=(cx, yt, cz + 114 + 9 * k), segmentos=40,
+                           segmentos_tubo=10, col=ct))
+    pecas += [cilindro(_u("_alavanca"), 14, 200, centro=(cx, yt, cz + 250), col=ct),
+              esfera(_u("_manopla"), 46, centro=(cx, yt, cz + 360), col=ct)]
+    # interruptor de ré com chicote até o sino
+    pecas.append(cilindro(_u("_int_re"), 20, 26, centro=(cx - 82 - 13, y_cx0 + 60, cz + 20), eixo="X", col=ct))
+    pecas.append(tubo_curvo(_u("_chicote"), [(cx - 108, y_cx0 + 60, cz + 20), (cx - 120, y_cx0 + 20, cz + 60),
+                                             (cx - 150, y_inicio + 70, cz + 120), (cx - 170, y_inicio + 30, cz + 150)],
+                            7, col=ct))
+    caixa_c = _resolver("Cambio_Caixa", pecas, [casca(66, y_cx0 + 8, y_cx1 - 8, _u("_oco1"))], ct)
+    rab = juntar("Cambio_Rabeta", [_cone_oco(_u("_rabeta"), 60, 46, 20, 18, y_cx1, y_rab1, (cx, cz), ct),
+                                   cilindro(_u("_flange_saida"), 110, 12, centro=(cx, y_rab1 + 6, cz), eixo="Y", col=ct)]
+                 + [_parafuso(ct, 10, 5, centro=(px, y_rab1 + 12 + 2.9, pz), eixo="Y")
+                    for px, _py, pz in posicoes_circulo(4, 80, centro=(cx, 0, cz), plano="XZ", angulo_inicial=45)]
+                 + [caixa(_u("_coxim"), 70, 50, 30, centro=(cx, y_cx1 + 60, cz - 62), col=ct)], col=ct)
     marca(rab)
     # corta sino e caixa no plano do eixo: metade de cima vira a "tampa" (vai para col_tampa)
     for peca in (sino, caixa_c):
@@ -1980,11 +2060,23 @@ def cambio_v8(col="Transmissao", col_tampa="Carcaca_Frente", dentro_de="V8", cen
     giro_sec = -n_in / n_c1
     girar_com(sec, giro_sec, virabrequim)
     for k, (nm, nc) in enumerate(pares):
-        yk = y_cx0 + 32 + k * 44
+        yk = y_cx0 + 32 + k * 40
         gm = marca(_engrenagem_em_fase(f"Engrenagem_{k + 1}_Principal", ct, nm, 2.5, 18, (cx, yk, cz), True))
         gc = marca(_engrenagem_em_fase(f"Engrenagem_{k + 1}_Secundaria", ct, nc, 2.5, 18, (cx, yk, z_sec), False))
         girar_com(gc, giro_sec, virabrequim)
         girar_com(gm, 1.0 if k == 0 else -giro_sec * nc / nm, virabrequim)
+    # sincronizadores (luvas) entre os pares e garfos de engate na haste (por cima)
+    garfos = [cilindro(_u("_haste_garfo"), 12, y_cx1 - y_cx0 - 20, centro=(cx + 44, (y_cx0 + y_cx1) / 2, cz + 50),
+                       eixo="Y", segmentos=16, col=ct)]
+    for k, ys_ in enumerate((y_cx0 + 52, y_cx0 + 132)):
+        luva = marca(tubo(f"Sincronizador_{k + 1}", 70, 32, 12, centro=(cx, ys_, cz), eixo="Y", segmentos=48, col=ct))
+        boolean(luva, torus(_u("_canal_luva"), 70, 6, centro=(cx, ys_, cz), eixo="Y", segmentos=48, segmentos_tubo=8,
+                            col=ct))
+        girar_com(luva, 1.0, virabrequim)
+        g_ = tubo(_u("_garfo"), 92, 78, 6, centro=(cx, ys_, cz), eixo="Y", segmentos=48, col=ct)
+        boolean(g_, caixa(_u("_meio_garfo"), 200, 20, 100, centro=(cx, ys_, cz - 50 - 8), col=ct))
+        garfos += [g_, caixa(_u("_braco_garfo"), 10, 6, 26, centro=(cx + 42, ys_, cz + 38), col=ct)]
+    marca(juntar("Garfos_Engate", garfos, col=ct))
     return feitas
 
 
@@ -2418,6 +2510,8 @@ def bloco_motor_v2(col, ys_a, ys_b, centro=(0, 0, 150), angulo_banco=45, diametr
                 r_ = cilindro(_u("_ressalto"), 18, 43.4, segmentos=24, col=col)
                 _no_banco(r_, ang, y, deck - 22.3, lado * (diametro / 2 + 11), centro)
                 mais.append(r_)
+    zc = VALV["z_comando"]                                      # túnel do comando no meio do V
+    mais.append(cilindro(_u("_tunel_cmd"), 86, comp - 0.6, centro=(cx, ym, zc), eixo="Y", segmentos=64, col=col))
     for sx in (-1, 1):                                          # apoios do cavalete (onde os braços parafusam)
         for yy in (200, 300):
             mais.append(caixa(_u("_apoio"), 12, 76, 40, centro=(sx * (meia + 5), yy, z_trilho + 30), col=col))
@@ -2431,6 +2525,14 @@ def bloco_motor_v2(col, ys_a, ys_b, centro=(0, 0, 150), angulo_banco=45, diametr
         for y in ys:
             f = cilindro(_u("_camisa"), diametro + 1, deck + 1 - s_ini, col=col)
             menos.append(_alinhar_ao_cilindro(f, ang, y, (deck + 1 + s_ini) / 2, centro))
+    menos.append(cilindro(_u("_furo_cmd"), 66, comp + 2, centro=(cx, ym, zc), eixo="Y", segmentos=64, col=col))
+    for nome_, ang, ycil, tipo, yv, bico in _valvulas_lista(ys_a, ys_b, angulo_banco):     # alojamento dos tuchos
+        u = _direcao(ang)
+        f = cilindro(_u("_furo_tucho"), VALV["tucho_d"] + 2, 80, segmentos=24, col=col)
+        f.rotation_euler = (0, math.radians(ang), 0)
+        f.location = _vec_mm(Vector((cx, yv, zc)) + u * (VALV["r_base"] + 36))
+        menos.append(f)
+    menos += _furos_varetas(col, ys_a, ys_b, angulo_banco, centro)
     b = _resolver(nome, mais, menos, col)
     bevel(b, 2.5)
     return b
@@ -2462,6 +2564,23 @@ def cabecotes_v2(col_cab, col_tampa, ys_a, ys_b, centro=(0, 0, 150), angulo_banc
                                  eixo="X", segmentos=32, col=col_cab))
         menos = [cilindro(_u("_poco_vela"), 22, 30, centro=(fora * (meia + 4), y + 34 - ym, s1 - 15), eixo="X",
                           segmentos=24, col=col_cab) for y in ys]
+        dentro = -fora
+        for y in ys:                                       # câmara de combustão em cima de cada cilindro
+            menos.append(cilindro(_u("_camara"), diametro - 2, 9, centro=(0, y - ym, s0 + 3.5), segmentos=64, col=col_cab))
+            for dy in (-VALV["dy"], VALV["dy"]):
+                yv = y + dy - ym
+                menos.append(cilindro(_u("_guia"), 10, 26, centro=(0, yv, VALV["s_sede"] + 11), segmentos=16, col=col_cab))
+                menos.append(cilindro(_u("_aloj_mola"), 28, 40, centro=(0, yv, 250 + 20), segmentos=32, col=col_cab))
+                # furo da vareta: do tucho (embaixo, no vale) até a ponta do balancim
+                lado_t = VALV["z_comando"] - centro[2]
+                lado_t = lado_t * math.cos(math.radians(45))
+                p0 = Vector((dentro * lado_t, 0, lado_t + VALV["r_base"] + VALV["tucho_comp"] - 4))
+                p1 = Vector((dentro * VALV["push_lado"], 0, VALV["s_balancim"] - 4))
+                dd = p1 - p0
+                fv = cilindro(_u("_furo_vareta"), 14, dd.length + 10, segmentos=16, col=col_cab)
+                fv.rotation_euler = (0, math.atan2(dd.x, dd.z), 0)
+                fv.location = _vec_mm((p0 + p1) / 2 + Vector((0, yv, 0)))
+                menos.append(fv)
         c = _resolver(f"Cabecote_{letra}", mais, menos, col_cab)
         _no_banco(c, ang, ym, 0, 0, centro)
         bevel(c, 2.5)
@@ -2471,6 +2590,10 @@ def cabecotes_v2(col_cab, col_tampa, ys_a, ys_b, centro=(0, 0, 150), angulo_banc
         pt = [(-50, s1), (50, s1), (50, s1 + 5), (46, s1 + 7), (43, s1 + 28), (36, s1 + 35), (24, s2 + 0.5),
               (0, s2 + 1.5), (-24, s2 + 0.5), (-36, s1 + 35), (-43, s1 + 28), (-46, s1 + 7), (-50, s1 + 5)]
         t = perfil_extrudado(f"Tampa_Valvulas_{letra}", pt, comp_t, plano="XZ", col=col_tampa)
+        # oca por dentro (3 mm de parede): os balancins trabalham aí dentro
+        pi = [(-47, s1 - 1), (47, s1 - 1), (47, s1 + 5), (43, s1 + 7), (40, s1 + 26), (33, s1 + 32), (22, s2 - 2.5),
+              (0, s2 - 1.5), (-22, s2 - 2.5), (-33, s1 + 32), (-40, s1 + 26), (-43, s1 + 7), (-47, s1 + 5)]
+        boolean(t, perfil_extrudado(_u("_oco_tampa"), pi, comp_t - 6, plano="XZ", col=col_tampa))
         _no_banco(t, ang, ym, 0, 0, centro)
         bevel(t, 5.0, segmentos=4)
         suavizar(t, 40)
@@ -2548,6 +2671,329 @@ def refazer_carcaca_v2(ys_a=(11, 111, 211, 311), ys_b=(35, 135, 235, 335), ate_y
     return nomes
 
 
+# ============================================================
+# 15. COMANDO, CORRENTE, TREM DE VÁLVULAS, MANCAIS, BOMBA DE ÓLEO, INJETORES E CHAMAS
+# ============================================================
+# V8 de varetas (comando no bloco). Comando no meio do V, acima do virabrequim, girando a METADE da
+# rotação (corrente 21:42). Cada cilindro: válvula de admissão (y - 24) e de escape (y + 24).
+# A animação (anim3d.animar_valvulas_v8) lê as propriedades gravadas nas peças.
+
+VALV = {
+    "z_comando": 262,        # mm: eixo do comando (112 acima do virabrequim)
+    "r_base": 24, "levante": 7, "meia_duracao": 70,      # came: raio base, levante e meia duração (graus do came)
+    "dy": 24,                # válvulas a ±24 mm do centro do cilindro
+    "tucho_comp": 40, "tucho_d": 20,
+    "piv_lado": 19, "push_lado": 34, "s_balancim": 294,  # balancim: pivô, ponta da vareta, altura
+    "s_sede": 230,           # teto da câmara = topo da cabeça da válvula fechada
+    "s_ponta_valv": 292,     # ponta da haste
+    # PMS de explosão (graus do virabrequim, 0–720) — virabrequim plano, explosões alternando as bancadas
+    "pms": {"B1": 45, "A2": 135, "B2": 225, "A1": 315, "B4": 405, "A3": 495, "B3": 585, "A4": 675},
+    "pico_esc": 255, "pico_adm": 470,                     # pico de abertura depois do PMS de explosão
+}
+
+
+def perfil_came(rb=None, levante=None, meia=None, passo=3):
+    """Pontos do perfil do came [(ângulo relativo ao bico em graus, raio mm)]."""
+    rb = VALV["r_base"] if rb is None else rb
+    levante = VALV["levante"] if levante is None else levante
+    meia = VALV["meia_duracao"] if meia is None else meia
+    pts = []
+    for a in range(-180, 180, passo):
+        f = math.cos(math.radians(a * 90.0 / meia)) ** 2 if abs(a) < meia else 0.0
+        pts.append((a, rb + levante * f))
+    return pts
+
+
+def levante_tucho(bico_graus, direcao_graus):
+    """Quanto o tucho (pé chato) sobe: maior projeção do perfil na direção do tucho (sem atravessar)."""
+    return max(r * math.cos(math.radians(bico_graus + a - direcao_graus)) for a, r in perfil_came())
+
+
+def _valvulas_lista(ys_a, ys_b, angulo_banco):
+    """[(cilindro, bancada_ang, y_cil, tipo, y_valvula, bico_do_came)] para as 16 válvulas."""
+    out = []
+    for letra, ang, ys in (("A", -angulo_banco, ys_a), ("B", angulo_banco, ys_b)):
+        for k, y in enumerate(ys, start=1):
+            nome = f"{letra}{k}"
+            pms = VALV["pms"][nome]
+            for tipo, dy, pico in (("Adm", -VALV["dy"], VALV["pico_adm"]), ("Esc", VALV["dy"], VALV["pico_esc"])):
+                pico_v = (pms + pico) % 720
+                bico = ang - pico_v / 2.0                 # o came gira giro/2: no pico o bico aponta para o tucho
+                out.append((nome, ang, y, tipo, y + dy, bico))
+    return out
+
+
+def _furos_varetas(col, ys_a, ys_b, angulo_banco=45, centro=(0, 0, 150), d=14):
+    """Cortadores (cilindros) ao longo do caminho de cada vareta: furam bloco, junta e cabeçote."""
+    lado_t = (VALV["z_comando"] - centro[2]) * math.cos(math.radians(45))
+    s_t = lado_t + VALV["r_base"] + VALV["tucho_comp"] - 4
+    cortes = []
+    for nome, ang, ycil, tipo, yv, bico in _valvulas_lista(ys_a, ys_b, angulo_banco):
+        dentro = 1 if ang < 0 else -1
+        p0 = _ponto_banco(ang, yv, s_t, dentro * lado_t, centro)
+        p1 = _ponto_banco(ang, yv, VALV["s_balancim"] - 4, dentro * VALV["push_lado"], centro)
+        dd = p1 - p0
+        f = cilindro(_u("_furo_vareta"), d, dd.length + 10, segmentos=16, col=col)
+        f.rotation_euler = (0, math.atan2(dd.x, dd.z), 0)
+        f.location = _vec_mm((p0 + p1) / 2)
+        cortes.append(f)
+    return cortes
+
+
+def comando_valvulas_v8(col="Trem_Valvulas", dentro_de="V8", ys_a=(11, 111, 211, 311), ys_b=(35, 135, 235, 335),
+                        centro=(0, 0, 150), angulo_banco=45, virabrequim="Virabrequim", diametro=86, parede=9):
+    """
+    COMANDO DE VÁLVULAS (16 cames no meio do V) + ENGRENAGENS e CORRENTE de distribuição na frente +
+    TREM DE VÁLVULAS de cada cilindro: tucho, vareta, balancim (com pedestal) e válvula com mola.
+    As peças móveis ficam na posição de válvula fechada; anim3d.animar_valvulas_v8 faz tudo trabalhar.
+    """
+    for o in [o for o in bpy.data.objects if o.get(_MARCA + "_valv")]:
+        apagar(o)
+    cv = colecao(col, dentro_de)
+    cx, cy, cz = centro
+    zc = VALV["z_comando"]
+    y0, y1 = _extensao_y(ys_a, ys_b, diametro, parede)
+    feitas = []
+
+    def marca(o):
+        o[_MARCA + "_valv"] = True
+        feitas.append(o.name)
+        return o
+
+    lista = _valvulas_lista(ys_a, ys_b, angulo_banco)
+    # --- comando: eixo + mancais + 16 cames (perfil de verdade, com o bico na fase certa) ----------
+    pecas = [cilindro(_u("_eixo_cmd"), 40, (y1 - 3) - (y0 - 11), centro=(cx, ((y1 - 3) + (y0 - 11)) / 2, zc), eixo="Y",
+                      segmentos=48, col=cv)]
+    for ym_ in (-26.5, 73, 173, 273, 372):
+        pecas.append(cilindro(_u("_munhao_cmd"), 46, 16, centro=(cx, ym_, zc), eixo="Y", segmentos=48, col=cv))  # < raio base
+    for nome, ang, ycil, tipo, yv, bico in lista:
+        pts = []
+        for a, r in perfil_came():
+            g = math.radians(bico + a)
+            pts.append((cx + r * math.sin(g), zc + r * math.cos(g)))
+        pecas.append(perfil_extrudado(_u("_came"), pts, 14, centro=(0, yv, 0), plano="XZ", col=cv))
+    cmd = marca(juntar("Comando_Valvulas", pecas, col=cv))
+    _no_eixo(cmd, (cx, 0, zc))
+    girar_com(cmd, 0.5, virabrequim)
+    cmd["valv_z"] = zc
+    # --- engrenagens e corrente (entre o bloco e a tampa da distribuição) ----------------------------
+    yc_ = y0 - 7                                       # plano da corrente: y de -60 a -52
+    e_cmd = marca(engrenagem("Engrenagem_Comando", 42, 3, 8, centro=(cx, yc_, zc), eixo="Y", col=cv))
+    girar_com(e_cmd, 0.5, virabrequim)
+    cubo_c = marca(cilindro("Cubo_Comando", 40, 12, centro=(cx, yc_ + 8, zc), eixo="Y", col=cv))
+    girar_com(cubo_c, 0.5, virabrequim)
+    e_vir = marca(engrenagem("Engrenagem_Virabrequim", 21, 3, 8, centro=(cx, yc_, cz), eixo="Y", col=cv))
+    vb = obj(virabrequim)
+    bpy.context.view_layer.update()
+    e_vir.parent = vb
+    e_vir.matrix_parent_inverse = vb.matrix_world.inverted()
+    r_cv, r_cc = 21 * 3 / 2 + 3, 42 * 3 / 2 + 3          # raio externo dos dentes
+    fora_c = perfil_extrudado(_u("_corrente"), _envoltoria_circulos([((cx, cz), r_cv + 6), ((cx, zc), r_cc + 6)], 64), 8,
+                              centro=(0, yc_, 0), plano="XZ", col=cv)
+    boolean(fora_c, perfil_extrudado(_u("_corrente_in"), _envoltoria_circulos([((cx, cz), r_cv + 0.8),
+                                                                             ((cx, zc), r_cc + 0.8)], 64), 10,
+                                     centro=(0, yc_, 0), plano="XZ", col=cv))
+    pinos = []
+    caminho = _envoltoria_circulos([((cx, cz), r_cv + 3.4), ((cx, zc), r_cc + 3.4)], 64)
+    acum, alvo_ = 0.0, 0.0
+    for (xa, za), (xb, zb) in zip(caminho, caminho[1:] + caminho[:1]):
+        seg = math.hypot(xb - xa, zb - za)
+        while alvo_ <= acum + seg:
+            t = (alvo_ - acum) / seg if seg else 0
+            pinos.append(cilindro(_u("_pino_corr"), 3.6, 10, centro=(xa + (xb - xa) * t, yc_, za + (zb - za) * t),
+                                  eixo="Y", segmentos=8, col=cv))
+            alvo_ += 9.525                              # passo de corrente 3/8"
+        acum += seg
+    marca(juntar("Corrente_Distribuicao", [fora_c] + pinos, col=cv))
+    # --- trem de válvulas -------------------------------------------------------------------------
+    pedestais = []
+    for nome, ang, ycil, tipo, yv, bico in lista:
+        dentro = 1 if ang < 0 else -1
+        C = Vector((cx, 0, zc))
+        u = _direcao(ang)
+        h0 = levante_tucho(bico, ang) + 0.4          # 0,4 mm de folga (não encosta no came)
+        base = Vector((cx, yv, zc)) + u * h0
+        # tucho: origem na face que encosta no came (malha de z = 0 até o comprimento)
+        tc = juntar(f"Tucho_{nome}_{tipo}", [cilindro(_u("_tucho"), VALV["tucho_d"], VALV["tucho_comp"],
+                                                      centro=(0, 0, VALV["tucho_comp"] / 2), segmentos=24, col=cv)], col=cv)
+        tc.rotation_euler = (0, math.radians(ang), 0)
+        tc.location = _vec_mm(base)
+        # balancim: origem no pivô; braço da vareta para dentro, da válvula no centro
+        piv = _ponto_banco(ang, yv, VALV["s_balancim"], dentro * VALV["piv_lado"], centro)
+        bal = caixa(_u("_balancim"), VALV["push_lado"] + 6, 10, 8, col=cv)
+        bal.data.transform(Matrix.Translation(_vec_mm((dentro * (VALV["push_lado"] / 2 - VALV["piv_lado"] + 0), 0, 0))))
+        bal_b = esfera(_u("_bola_piv"), 12, centro=(0, 0, 0), segmentos=16, aneis=8, col=cv)
+        bl = juntar(f"Balancim_{nome}_{tipo}", [bal, bal_b], col=cv)
+        bl.rotation_euler = (0, math.radians(ang), 0)
+        bl.location = _vec_mm(piv)
+        # válvula (cabeça + haste + mola + prato): origem na ponta da haste
+        sp, ss = VALV["s_ponta_valv"], VALV["s_sede"]
+        vp = [cilindro(_u("_cab_valv"), 34, 3, centro=(0, 0, (ss - 1.5) - sp), segmentos=32, col=cv),
+              cilindro(_u("_haste"), 7, sp - ss, centro=(0, 0, (ss + sp) / 2 - sp), segmentos=12, col=cv),
+              cilindro(_u("_prato"), 22, 2, centro=(0, 0, -7), segmentos=24, col=cv)]
+        for k in range(6):
+            vp.append(torus(_u("_espira"), 21, 3, centro=(0, 0, -10 - 3.4 * k), segmentos=24, segmentos_tubo=6, col=cv))
+        vl = juntar(f"Valvula_{nome}_{tipo}", vp, col=cv)
+        vl.rotation_euler = (0, math.radians(ang), 0)
+        vl.location = _vec_mm(_ponto_banco(ang, yv, sp, 0, centro))
+        # vareta: origem embaixo (no copo do tucho), aponta para a ponta do balancim
+        topo_t = base + u * (VALV["tucho_comp"] - 4)
+        ponta_b = _ponto_banco(ang, yv, VALV["s_balancim"] - 4, dentro * VALV["push_lado"], centro)
+        d_ = (ponta_b - topo_t)
+        vt = juntar(f"Vareta_{nome}_{tipo}", [cilindro(_u("_vareta"), 8, d_.length, centro=(0, 0, d_.length / 2),
+                                                       segmentos=12, col=cv)], col=cv)
+        vt.rotation_euler = (0, math.atan2(d_.x, d_.z), 0)
+        vt.location = _vec_mm(topo_t)
+        # pedestal do balancim (fixo)
+        pedestais.append(cilindro(_u("_pedestal"), 8, VALV["s_balancim"] - 9 - 277, col=cv))
+        _no_banco(pedestais[-1], ang, yv, (277 + VALV["s_balancim"] - 9) / 2, dentro * VALV["piv_lado"], centro)
+        for o, papel in ((tc, "tucho"), (bl, "balancim"), (vl, "valvula"), (vt, "vareta")):
+            o["valv_papel"], o["valv_ang"], o["valv_y"], o["valv_bico"] = papel, ang, yv, bico
+            o["valv_dentro"], o["valv_h0"] = dentro, h0
+            marca(o)
+    marca(juntar("Pedestais_Balancim", pedestais, col=cv))
+    return feitas
+
+
+def mancais_bomba_oleo_v8(col="Bloco", dentro_de="V8", centro=(0, 0, 150), raio_carcaca=95,
+                          munhoes=(-26.5, 73, 173, 273, 372.6), ate_y=173):
+    """Paredes dos MANCAIS (metade de cima, no bloco) e CAPAS de mancal com 2 parafusos cada (metade de
+    baixo) + BOMBA DE ÓLEO presa na capa de trás, com o PESCADOR mergulhado no poço do cárter."""
+    for o in [o for o in bpy.data.objects if o.get(_MARCA + "_mancal")]:
+        apagar(o)
+    cb = colecao(col, dentro_de)
+    cx, cy, cz = centro
+    zc = VALV["z_comando"]
+    feitas = []
+
+    def marca(o):
+        o[_MARCA + "_mancal"] = True
+        feitas.append(o.name)
+        return o
+
+    cima, capas, paraf = [], [], []
+    for ym_ in munhoes:
+        disco = cilindro(_u("_parede_mancal"), 2 * raio_carcaca, 18, centro=(cx, ym_, cz), eixo="Y", segmentos=64, col=cb)
+        menos = [cilindro(_u("_furo_munhao"), 62, 24, centro=(cx, ym_, cz), eixo="Y", segmentos=64, col=cb),
+                 cilindro(_u("_furo_cmd"), 66, 24, centro=(cx, ym_, zc), eixo="Y", segmentos=48, col=cb)]
+        for ang in (-45, 45):                     # rebaixo onde os pistões descem (como nos blocos de verdade)
+            for yy in (ym_ - 50, ym_ + 50, ym_):
+                f_ = cilindro(_u("_alivio_pistao"), 90, 200, segmentos=48, col=cb)
+                menos.append(_alinhar_ao_cilindro(f_, ang, yy, 160, centro))
+        disco = _resolver(_u("_parede_m"), [disco], menos, cb)
+        metade_baixo = disco.copy()
+        metade_baixo.data = disco.data.copy()
+        cb.objects.link(metade_baixo)
+        boolean(disco, caixa(_u("_corta_baixo"), 300, 30, 200, centro=(cx, ym_, cz - 100 - 0.3), col=cb))
+        boolean(metade_baixo, caixa(_u("_corta_cima"), 300, 30, 200, centro=(cx, ym_, cz + 100 + 0.3), col=cb))
+        cima.append(disco)
+        capas.append(metade_baixo)
+        for sx in (-1, 1):
+            pf = _parafuso(cb, 12, 7, centro=(sx * 62, ym_, cz - raio_carcaca - 3.9), eixo="Z")
+            pf.rotation_euler = (math.pi, 0, 0)
+            paraf.append(pf)
+    marca(juntar("Mancais_Bloco", cima, col=cb))
+    marca(juntar("Capas_Mancal", capas, col=cb))
+    marca(juntar("Parafusos_Mancal", paraf, col=cb))
+    yb = munhoes[-1]
+    marca(juntar("Bomba_Oleo", [caixa(_u("_bomba_o"), 80, 36, 34, centro=(cx, yb, cz - raio_carcaca - 20), col=cb),
+                                cilindro(_u("_eng_bomba"), 50, 30, centro=(cx + 25, yb, cz - raio_carcaca - 20), eixo="Y",
+                                         col=cb)], col=cb))
+    pesc = tubo_curvo(_u("_pescador"), [(cx, yb - 18, cz - raio_carcaca - 30), (cx, yb - 40, cz - raio_carcaca - 70),
+                                         (cx, yb - 50, -38)], 18, col=cb)
+    marca(juntar("Pescador_Oleo", [pesc, cilindro(_u("_tela"), 80, 6, centro=(cx, yb - 50, -42), segmentos=32, col=cb)],
+                 col=cb))
+    for n in ("Mancais_Bloco", "Capas_Mancal", "Parafusos_Mancal"):
+        o = obj(n)
+        dividir_frente_tras([o], ate_y, col_frente="Carcaca_Frente", dentro_de=dentro_de, sobrepostas=True)
+        obj(n + "_Frente")[_MARCA + "_mancal"] = True
+    return feitas
+
+
+def injetores_v8(col="Admissao", dentro_de="V8", ys_a=(11, 111, 211, 311), ys_b=(35, 135, 235, 335),
+                 centro=(0, 0, 150), angulo_banco=45, deck=222, altura_cabecote=55, largura=110):
+    """Um BICO INJETOR por cilindro (entrando no duto de admissão) e uma FLAUTA de combustível por bancada."""
+    for o in [o for o in bpy.data.objects if o.get(_MARCA + "_inj")]:
+        apagar(o)
+    ci = colecao(col, dentro_de)
+    feitas = []
+    bicos, flautas = [], []
+    for ang, ys in ((-angulo_banco, ys_a), (angulo_banco, ys_b)):
+        dentro = 1 if ang < 0 else -1
+        lado = dentro * (largura / 2 + 30)
+        for y in ys:
+            b = cilindro(_u("_bico"), 14, 40, segmentos=24, col=ci)
+            bicos.append(_no_banco(b, ang, y, 282, lado, centro))
+            c_ = cilindro(_u("_conector"), 18, 12, segmentos=24, col=ci)
+            bicos.append(_no_banco(c_, ang, y, 297, lado, centro))
+        f = cilindro(_u("_flauta"), 16, (max(ys) + 30) - (min(ys) - 30), eixo="Y", segmentos=24, col=ci)
+        flautas.append(_no_banco(f, ang, (max(ys) + min(ys)) / 2, 306, lado, centro))
+    for n, pecas in (("Bicos_Injetores", bicos), ("Flautas_Combustivel", flautas)):
+        o = juntar(n, pecas, col=ci)
+        o[_MARCA + "_inj"] = True
+        feitas.append(o.name)
+    return feitas
+
+
+def chamas_v8(col="Combustao", dentro_de="V8", ys_a=(11, 111, 211, 311), ys_b=(35, 135, 235, 335),
+              centro=(0, 0, 150), angulo_banco=45, diametro=86):
+    """Uma CHAMA por cilindro (clarão da explosão, entre o pistão e a câmara) + uma luz laranja.
+    Brilho e altura são animados por anim3d.animar_valvulas_v8 (propriedade "chama" 0–1)."""
+    for o in [o for o in bpy.data.objects if o.get(_MARCA + "_chama")]:
+        if o.type == "MESH":
+            apagar(o)
+        else:
+            bpy.data.objects.remove(o, do_unlink=True)
+    cc = colecao(col, dentro_de)
+    mat = bpy.data.materials.get("R_chama") or bpy.data.materials.new("R_chama")
+    mat.use_nodes = True
+    nt = mat.node_tree
+    nt.nodes.clear()
+    N = nt.nodes.new
+    saida = N("ShaderNodeOutputMaterial")
+    attr = N("ShaderNodeAttribute"); attr.attribute_type = "OBJECT"; attr.attribute_name = "chama"
+    emis = N("ShaderNodeEmission"); emis.inputs["Strength"].default_value = 40.0
+    cor = N("ShaderNodeValToRGB")
+    cor.color_ramp.elements[0].color = (1.0, 0.25, 0.02, 1.0)
+    cor.color_ramp.elements[1].color = (1.0, 0.85, 0.45, 1.0)
+    nt.links.new(attr.outputs["Fac"], cor.inputs["Fac"])
+    nt.links.new(cor.outputs["Color"], emis.inputs["Color"])
+    transp = N("ShaderNodeBsdfTransparent")
+    mix = N("ShaderNodeMixShader")
+    nt.links.new(attr.outputs["Fac"], mix.inputs["Fac"])
+    nt.links.new(transp.outputs["BSDF"], mix.inputs[1])
+    nt.links.new(emis.outputs["Emission"], mix.inputs[2])
+    nt.links.new(mix.outputs["Shader"], saida.inputs["Surface"])
+    feitas = []
+    for letra, ang, ys in (("A", -angulo_banco, ys_a), ("B", angulo_banco, ys_b)):
+        for k, y in enumerate(ys, start=1):
+            nome = f"{letra}{k}"
+            me = bpy.data.meshes.new(f"Chama_{nome}")
+            bm = bmesh.new()
+            bmesh.ops.create_cone(bm, cap_ends=True, segments=32, radius1=mm(diametro / 2 - 2),
+                                  radius2=mm(diametro / 2 - 2), depth=mm(1))
+            bmesh.ops.translate(bm, vec=(0, 0, -mm(0.5)), verts=bm.verts)    # de 0 para baixo (local -Z)
+            bm.to_mesh(me)
+            bm.free()
+            o = bpy.data.objects.new(f"Chama_{nome}", me)
+            cc.objects.link(o)
+            o.rotation_euler = (0, math.radians(ang), 0)
+            o.location = _vec_mm(_ponto_banco(ang, y, VALV["s_sede"] - 1, 0, centro))
+            o.data.materials.append(mat)
+            o["chama"] = 0.0
+            o["chama_cil"] = nome
+            o[_MARCA + "_chama"] = True
+            ld = bpy.data.lights.new(f"Luz_Chama_{nome}", "POINT")
+            ld.energy, ld.color, ld.shadow_soft_size = 0.0, (1.0, 0.45, 0.1), 0.02
+            lo = bpy.data.objects.new(f"Luz_Chama_{nome}", ld)
+            cc.objects.link(lo)
+            lo.location = _vec_mm(_ponto_banco(ang, y, VALV["s_sede"] - 20, 0, centro))
+            lo["chama_cil"] = nome
+            lo[_MARCA + "_chama"] = True
+            feitas.append(o.name)
+    return feitas
+
+
 def oficina_biturbo_v8(conferir=True, salvar_arquivo=True, geometria_v2=True):
     """
     TUDO de uma vez no V8 já montado (receitas 7–9): escape para os turbos, periféricos (distribuidor,
@@ -2562,7 +3008,8 @@ def oficina_biturbo_v8(conferir=True, salvar_arquivo=True, geometria_v2=True):
     detalhes_v8(turbo=True)
     if geometria_v2:
         letreiro_tampas()
-    for f in (perifericos_v8, radiador_v8, cambio_v8, turbos_v8):
+    for f in (perifericos_v8, radiador_v8, cambio_v8, turbos_v8, comando_valvulas_v8, mancais_bomba_oleo_v8,
+              injetores_v8, chamas_v8):
         print(f"[{f.__name__}]", len(f()), "peças")
     print("[materiais]", sum(materiais_v8().values()), "peças")
     print("[acabamento]", acabamento_uniforme(), "peças")
@@ -2573,7 +3020,9 @@ def oficina_biturbo_v8(conferir=True, salvar_arquivo=True, geometria_v2=True):
             if o.type == "MESH" and ((o.animation_data and (o.animation_data.action or o.animation_data.drivers))
                                      or (o.parent and o.parent.name == "Virabrequim")):
                 giram.add(o)
-        fixos = [o for o in bpy.data.collections["V8"].all_objects if o.type == "MESH" and o not in giram]
+        # o trem de válvulas só fica certo depois de animado (anim3d.animar_valvulas_v8 confere ele)
+        fixos = [o for o in bpy.data.collections["V8"].all_objects
+                 if o.type == "MESH" and o not in giram and not o.get("valv_papel")]
         cena = bpy.context.scene
         encostos(list(giram), fixos, quadros=list(range(cena.frame_start, min(cena.frame_end, 48) + 1, 4)))
     if salvar_arquivo and bpy.data.filepath:

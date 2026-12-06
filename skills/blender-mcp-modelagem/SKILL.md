@@ -110,7 +110,7 @@ Diga também: o que ficou diferente e por quê, o que foi escondido/apagado, e s
 | Motor | `pistao_completo(prefixo, col)` · `biela_completa(nome, col)` · `virabrequim(nome, col, angulos_moentes)` · `centros_moentes(angulos)` · `montar_cilindro(pecas, biela, centro_moente, angulo_cilindro, centro_vira)` · `esconder_colecao(nome)` — ver receita 7 |
 | Carcaça | `bloco_motor_v(col, ys_a, ys_b)` · `cabecotes_v(col, ys_a, ys_b)` · `carter(col, ys_a, ys_b)` · `dividir_frente_tras(alvos, ate_y)` · `encostos(moveis, fixos, quadros)` — ver receita 8 |
 | Render | `acabamento_render_v8()` · `detalhes_v8()` · `materiais_v8()` · `material_render(tipo)` · `acabamento_uniforme()` · `estudio()` · `tubo_curvo(nome, pontos, d)` — ver receita 9 |
-| Oficina | `oficina_biturbo_v8()` · `perifericos_v8()` · `radiador_v8()` · `cambio_v8()` · `turbos_v8()` · `oficina()` · `girar_com(obj, razao)` — ver receita 10 |
+| Oficina | `oficina_biturbo_v8()` · `perifericos_v8()` · `radiador_v8()` · `cambio_v8()` · `turbos_v8()` · `comando_valvulas_v8()` · `mancais_bomba_oleo_v8()` · `injetores_v8()` · `chamas_v8()` · `oficina()` · `girar_com(obj, razao)` — ver receita 10 |
 
 Todas as funções de criação aceitam `col="NomeDaColeção"`. Criar de novo um objeto com o mesmo nome
 **na mesma coleção** substitui o antigo (bom para refazer uma peça).
