@@ -394,8 +394,8 @@ class ExecucaoClaude:
         parar_processo(self.proc)
 
 
-def parar_processo(proc):
-    """Pede para o Claude encerrar o turno (SIGINT) e força se precisar."""
+def parar_processo(proc, espera=5):
+    """Pede para o Claude encerrar o turno (SIGINT) e, se não fechar em 'espera' s, derruba à força."""
     if proc.poll() is not None:
         return
     try:
@@ -403,7 +403,18 @@ def parar_processo(proc):
             proc.send_signal(signal.CTRL_BREAK_EVENT)
         else:
             os.killpg(proc.pid, signal.SIGINT)
-        proc.wait(timeout=5)
+        proc.wait(timeout=espera)
+        return
+    except Exception:  # noqa: BLE001
+        pass
+    # Derruba a ÁRVORE inteira. No Windows o `claude` roda um node.exe por baixo: matar só o
+    # primeiro processo deixava o node vivo segurando a saída, e o Painel ficava em "Parando…".
+    try:
+        if WINDOWS:
+            subprocess.run(["taskkill", "/T", "/F", "/PID", str(proc.pid)], capture_output=True,
+                           timeout=15, creationflags=subprocess.CREATE_NO_WINDOW)
+        else:
+            os.killpg(proc.pid, signal.SIGKILL)
     except Exception:  # noqa: BLE001
         try:
             proc.kill()

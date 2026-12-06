@@ -1,3 +1,4 @@
-1.7.0
-- Fotos na conversa: quando uma ferramenta devolve imagem (ex.: o "look" do Blender tirando foto da viewport), o Painel mostra uma miniatura logo abaixo. Clique na foto para abrir grande no visualizador de imagens.
-- O resumo das ferramentas mostra "📷 foto" em vez daquele caminho comprido do arquivo.
+1.7.1
+- Botão Parar consertado: antes, se o Claude Code não fechasse sozinho, o Painel ficava em "Parando…" para sempre. Agora ele derruba o processo inteiro (inclusive o node.exe que roda por baixo) e libera a tela em no máximo 15 s.
+- Depois de parar aparece "⏹ Parado." e o Painel não mostra mais erro falso (como "ollama pull <modelo>") por causa da parada.
+- Parar não congela mais a janela enquanto espera.

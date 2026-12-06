@@ -19,6 +19,7 @@ import os
 import re
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -587,9 +588,23 @@ class PaginaChat(QWidget):
         self.trabalho.start()
 
     def parar(self):
-        if self.trabalho:
+        if self.trabalho and self.trabalho.isRunning():
+            self.parando = True
+            self.cronometro.stop()
             self.status.setText("Parando…")
-            self.trabalho.parar()
+            # parar pode levar alguns segundos (espera o Claude Code fechar): fora da tela, sem congelar
+            threading.Thread(target=self.trabalho.parar, daemon=True).start()
+            # se mesmo assim não fechar em 15 s, libera a tela (o processo já foi derrubado à força)
+            QTimer.singleShot(15000, self.liberar_se_preso)
+
+    def liberar_se_preso(self):
+        if self.parando and self.trabalho and self.trabalho.isRunning():
+            for sinal in (self.trabalho.evento, self.trabalho.finished):
+                try:
+                    sinal.disconnect()          # eventos atrasados do turno parado não entram na conversa nova
+                except (RuntimeError, TypeError):
+                    pass
+            self.fim()
 
     def tique(self):
         if self.t0 is None:
@@ -600,6 +615,9 @@ class PaginaChat(QWidget):
     def fim(self):
         self.cronometro.stop()
         self.t0 = None
+        if getattr(self, "parando", False):
+            self.parando = False
+            self.status.setText("⏹ Parado. Pode mandar a próxima mensagem.")
         self.botao_enviar.setEnabled(True)
         self.botao_parar.setEnabled(False)
 
@@ -679,7 +697,9 @@ class PaginaChat(QWidget):
             self.adicionar("info", ev.get("texto", ""))
 
         elif tipo == "painel_fim":
-            if ev.get("codigo") not in (0, None):
+            if getattr(self, "parando", False):
+                pass        # você clicou em Parar: o código de saída "com erro" é esperado, não é problema
+            elif ev.get("codigo") not in (0, None):
                 msg = ev.get("stderr") or f"O Claude Code saiu com código {ev.get('codigo')}."
                 if self.janela.cfg["provedor"] == "ollama" and "ECONNREFUSED" in msg:
                     msg += "\n\nO Ollama está aberto?"
