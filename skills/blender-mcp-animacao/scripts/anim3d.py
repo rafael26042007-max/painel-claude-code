@@ -25,7 +25,7 @@ import math
 import bpy
 from mathutils import Matrix, Vector
 
-VERSAO = "1.4"
+VERSAO = "1.4.1"
 
 
 def mm(v):
@@ -913,6 +913,10 @@ def conferir_valvulas_v8(passo=3):
     valvulas = [o for o in bpy.data.objects if o.get("valv_papel") == "valvula"]
     tuchos = [o for o in bpy.data.objects if o.get("valv_papel") == "tucho"]
     pistoes = [o for o in bpy.data.objects if o.name.endswith("_Pistao")]
+    if "Comando_Valvulas" not in bpy.data.objects:
+        print("[valvulas] não há trem de válvulas no arquivo — rode mcp3d.oficina_biturbo_v8() da skill de "
+              "modelagem 1.7 ou mais nova")
+        return []
     cmd = obj("Comando_Valvulas")
     probs = []
     for q in range(cena.frame_start, cena.frame_end + 1, passo):
