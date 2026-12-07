@@ -1,0 +1,94 @@
+---
+name: amargedom-blender
+description: Use para modelar, refazer, ajustar ou renderizar no Blender (ferramentas mcp__blender__) a limusine fictícia AMARGEDOM e a rua de paralelepípedo à noite. O carro inteiro já está pronto em código (scripts/amargedom.py) — chame as funções, não modele na mão.
+---
+
+# AMARGEDOM no Blender (pelo MCP)
+
+Você está no computador do usuário com o Blender aberto e conectado pelo MCP for Blender.
+Você **faz o trabalho**: chama `mcp__blender__execute_blender_code` você mesmo.
+
+**O carro inteiro já está escrito em `scripts/amargedom.py`.** Não desenhe carroceria, rodas ou
+grade com caixas na mão — isso já foi testado e sai errado. Seu trabalho é **carregar o script e
+chamar as funções**, uma etapa por chamada, e conferir o relatório.
+
+Tudo em **metros**. +Y = frente do carro, +X = lado direito, Z = altura, chão em Z = 0.
+
+---
+
+## Regras de ouro
+
+1. A ferramenta `mcp__blender__execute_blender_code` recebe o código no campo **`code`** (não `command`).
+2. Use `import importlib.util` (não só `import importlib`) para carregar o script.
+3. **Não reabra o .blend.** Trabalhe no arquivo que já está aberto.
+4. **Não apague nada que o script não criou.** Cada etapa só limpa a coleção dela.
+5. **Uma etapa por chamada** (`a.carroceria()`, depois `a.frente()`…). Se der timeout, a próxima chamada continua da etapa seguinte.
+6. **Duas falhas iguais = pare.** Mostre o erro exato ao usuário; não fique repetindo.
+7. **Render só se o usuário pedir** — demora minutos e pesa na placa de vídeo.
+8. Relatório final: copie as linhas que as funções devolvem (tamanhos em metros). Não invente números.
+
+---
+
+## Passo 0 — carregar o script (toda chamada começa assim)
+
+```python
+import importlib.util, os
+p = os.path.expanduser("~/.claude/skills/amargedom-blender/scripts/amargedom.py")
+spec = importlib.util.spec_from_file_location("amargedom", p)
+a = importlib.util.module_from_spec(spec); spec.loader.exec_module(a)
+```
+
+Se `bpy.data.filepath` estiver vazio, avise o usuário para salvar o arquivo (File → Save As) antes.
+
+## Passo 1 — construir (uma chamada por linha; cada uma devolve um relatório)
+
+| Etapa | Chamada | O que faz | Coleção |
+|---|---|---|---|
+| 0 | `print(a.apagar_padrao())` | tira o cubo, a câmera e a luz de fábrica | — |
+| 1 | `print(a.carroceria()); print(a.salvar())` | perfil lateral extrudado, cabine, para-lamas alargados, 3 vidros por lado com moldura, para-brisa, frestas, maçanetas, frisos, retrovisores, lanternas, nome na traseira | `AMARGEDOM_Carroceria` |
+| 2 | `print(a.frente()); print(a.salvar())` | grade alta com 21 aletas, ornamento ORIGINAL (asas + "A"), 4 faróis com anel de LED, para-choque com 7 telas | `AMARGEDOM_Frente` |
+| 3 | `print(a.rodas()); print(a.salvar())` | 4 rodas com 48 raios de arame, faixa branca, calota; cada roda tem um Empty `Roda_DE/DD/TE/TD` no eixo (gira em X) | `AMARGEDOM_Rodas` |
+| 4 | `print(a.turbos()); print(a.salvar())` | 4 tubos cromados por lado com brilho azul + entrada de ar com tela | `AMARGEDOM_Turbos` |
+| 6 | `print(a.cenario()); print(a.salvar())` | rua de paralelepípedo, meio-fio, calçada, grama, muro, 4 casas com janela acesa, árvores, 2 postes (luz quente perto, fria longe), fios | `Rua` |
+| 7 | `print(a.luz_camera("EEVEE")); print(a.salvar())` | céu noturno, luzes de reflexo, câmera 1080×1350 (4:5, Instagram) | `Luz_Camera` |
+
+Atalho (tudo de uma vez — use só com modelo rápido): `print(a.construir())`.
+Os materiais (etapa 5) são criados automaticamente pelas etapas.
+
+## Passo 2 — conferir
+
+```python
+print(a.relatorio())   # carro inteiro: deve dar ~2,6 x 6,8 x 1,50 m, de z=0,000 até z=1,500
+```
+
+Medidas esperadas por coleção: carroceria ~2,63 × 6,59 × 1,44 m (z de 0,06 a 1,50) · frente ~2,46 m de largura ·
+rodas ~2,44 × 5,05 × 0,75 m (z de 0 a 0,75) · turbos z de 0,42 a 0,80.
+
+## Ajustes (mude a medida e rode a etapa de novo)
+
+```python
+a.P["largura"] = 2.6          # carro mais largo
+a.P["vao_livre"] = 0.10       # menos rebaixado
+a.P["nome"] = "AMARGEDOM"     # texto da traseira
+print(a.carroceria()); print(a.frente()); print(a.rodas()); print(a.turbos())
+```
+
+Medidas em `a.P`: comprimento, largura, altura, entre_eixos, vao_livre, linha_cintura,
+largura_cabine, raio_roda, largura_pneu, raio_arco, nome. Depois de mudar largura/entre-eixos,
+refaça **1, 2, 3 e 4** (elas dependem umas das outras).
+
+## Extras
+
+- Rodas girando (vídeo): `print(a.girar_rodas(voltas_por_segundo=2, quadros=120))`
+- Render (só se pedido): `print(a.renderizar(r"C:\caminho\amargedom_render.png"))` — usa o motor da etapa 7.
+  Com placa de 8 GB, feche a Unity e o Ollama antes; Cycles é mais bonito e mais lento: `a.luz_camera("CYCLES")`.
+
+## Erros comuns
+
+| Erro | Causa | O que fazer |
+|---|---|---|
+| `Field required … input_value={'command': …}` | campo errado na ferramenta | mande o código em `code` |
+| `module 'importlib' has no attribute 'spec_from_file_location'` | faltou `.util` | `import importlib.util` |
+| `StructRNA of type Object has been removed` | usou variável de objeto apagado | recarregue o script e chame a função de novo; não guarde objetos entre chamadas |
+| `arquivo ainda sem nome` | .blend nunca foi salvo | peça ao usuário File → Save As |
+| Carro escuro no render | faltam as luzes da etapa 7 | rode `a.luz_camera()` |
