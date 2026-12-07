@@ -20,7 +20,7 @@ import bpy
 import bmesh
 from mathutils import Vector
 
-VERSAO = "1.2"
+VERSAO = "1.3"
 
 # ============================================================
 # 1. MEDIDAS (mude aqui e rode a etapa de novo)
@@ -367,7 +367,7 @@ def materiais():
     M["fosco"] = m
 
     m, b, nt = _principled("AMG_Tela")       # malha das entradas de ar (furinhos feitos no shader)
-    _por(b, "Base Color", (0.02, 0.02, 0.022, 1)); _por(b, "Metallic", 0.8); _por(b, "Roughness", 0.4)
+    _por(b, "Base Color", (0.03, 0.03, 0.033, 1)); _por(b, "Metallic", 0.8); _por(b, "Roughness", 0.4)
     coord = nt.nodes.new("ShaderNodeTexCoord")
     tij = nt.nodes.new("ShaderNodeTexBrick")
     tij.inputs["Scale"].default_value = 60
@@ -384,38 +384,14 @@ def materiais():
     _por(b, "Coat Weight", 1.0)
     M["vidro"] = m
 
-    # pneu com faixa branca: a cor muda pela distância ao eixo (coordenada do objeto, eixo X)
-    m, b, nt = _principled("AMG_Pneu")
-    _por(b, "Roughness", 0.75)
-    coord = nt.nodes.new("ShaderNodeTexCoord")
-    sep = nt.nodes.new("ShaderNodeSeparateXYZ")
-    nt.links.new(coord.outputs["Object"], sep.inputs[0])
-    yy = nt.nodes.new("ShaderNodeMath"); yy.operation = "MULTIPLY"
-    zz = nt.nodes.new("ShaderNodeMath"); zz.operation = "MULTIPLY"
-    nt.links.new(sep.outputs["Y"], yy.inputs[0]); nt.links.new(sep.outputs["Y"], yy.inputs[1])
-    nt.links.new(sep.outputs["Z"], zz.inputs[0]); nt.links.new(sep.outputs["Z"], zz.inputs[1])
-    soma = nt.nodes.new("ShaderNodeMath"); soma.operation = "ADD"
-    nt.links.new(yy.outputs[0], soma.inputs[0]); nt.links.new(zz.outputs[0], soma.inputs[1])
-    raiz = nt.nodes.new("ShaderNodeMath"); raiz.operation = "SQRT"
-    nt.links.new(soma.outputs[0], raiz.inputs[0])
-    dentro = nt.nodes.new("ShaderNodeMath"); dentro.operation = "GREATER_THAN"
-    dentro.inputs[1].default_value = 0.252
-    fora = nt.nodes.new("ShaderNodeMath"); fora.operation = "LESS_THAN"
-    fora.inputs[1].default_value = 0.322
-    nt.links.new(raiz.outputs[0], dentro.inputs[0]); nt.links.new(raiz.outputs[0], fora.inputs[0])
-    faixa = nt.nodes.new("ShaderNodeMath"); faixa.operation = "MULTIPLY"
-    nt.links.new(dentro.outputs[0], faixa.inputs[0]); nt.links.new(fora.outputs[0], faixa.inputs[1])
-    lado = nt.nodes.new("ShaderNodeMath"); lado.operation = "GREATER_THAN"   # só a face de fora (x local > 0)
-    lado.inputs[1].default_value = 0.015
-    nt.links.new(sep.outputs["X"], lado.inputs[0])
-    faixa2 = nt.nodes.new("ShaderNodeMath"); faixa2.operation = "MULTIPLY"
-    nt.links.new(faixa.outputs[0], faixa2.inputs[0]); nt.links.new(lado.outputs[0], faixa2.inputs[1])
-    mix = nt.nodes.new("ShaderNodeMix"); mix.data_type = "RGBA"
-    nt.links.new(faixa2.outputs[0], mix.inputs["Factor"])
-    mix.inputs[6].default_value = (0.012, 0.012, 0.012, 1)     # A: borracha
-    mix.inputs[7].default_value = (0.82, 0.82, 0.80, 1)        # B: faixa branca
-    nt.links.new(mix.outputs[2], b.inputs["Base Color"])
+    # pneu: borracha + faixa branca em material separado (as faces da faixa recebem o 2º material;
+    # assim a faixa sai também no .glb do jogo — shader com nós não é exportado)
+    m, b, _ = _principled("AMG_Pneu")
+    _por(b, "Base Color", (0.012, 0.012, 0.012, 1)); _por(b, "Roughness", 0.75)
     M["pneu"] = m
+    m, b, _ = _principled("AMG_Faixa_Branca")
+    _por(b, "Base Color", (0.82, 0.82, 0.80, 1)); _por(b, "Roughness", 0.6)
+    M["faixa"] = m
 
     def emissao(chave, nome, cor, forca):
         mm, bb, _ = _principled(nome)
@@ -725,7 +701,12 @@ def rodas():
         pai.rotation_euler = (0, 0, 0 if sx > 0 else math.pi)   # lado de fora sempre em +X local
         col.objects.link(pai)
         # pneu (toro achatado) — a faixa branca vem do material
-        toro(f"Pneu_{nome}", R - 0.075, 0.075, (0, 0, 0), "X", col, M["pneu"], 64, 20, escala_axial=lp / 0.15, pai=pai)
+        pneu = toro(f"Pneu_{nome}", R - 0.075, 0.075, (0, 0, 0), "X", col, [M["pneu"], M["faixa"]], 64, 20,
+                    escala_axial=lp / 0.15, pai=pai)
+        for f in pneu.data.polygons:          # faixa branca: lado de fora, entre os raios 0,252 e 0,322 m
+            c = f.center
+            r = math.hypot(c.y, c.z)
+            f.material_index = 1 if (c.x > 0.015 and 0.252 < r < 0.322) else 0
         # aro, barril e cubo
         toro(f"Aro_{nome}", 0.228, 0.016, (0.035, 0, 0), "X", col, M["cromo"], 64, 12, pai=pai)
         cilindro(f"Barril_{nome}", 0.226, 0.10, (-0.085, 0, 0), "X", col, M["fosco"], 48, pai=pai)   # fica ATRÁS dos raios
@@ -1102,6 +1083,191 @@ def abrir_portas(angulo=70, quais=("Frente", "Suicida"), lados=("Dir", "Esq"), a
                 pv.rotation_euler.z = alvo
             feitos.append(f"{tipo}_{lado}")
     return f"Portas {', '.join(feitos) or 'nenhuma'} → {angulo}°" + (" (animado)" if animar else "")
+
+
+def triangulos():
+    """Quantos triângulos o carro tem (com modificadores) — por coleção e total."""
+    dg = bpy.context.evaluated_depsgraph_get()
+    linhas, total = [], 0
+    for k in (1, 2, 3, 4):
+        c = bpy.data.collections.get(COLECOES[k])
+        if not c:
+            continue
+        t = 0
+        for o in c.objects:
+            if o.type in {"MESH", "CURVE", "FONT"}:
+                ev = o.evaluated_get(dg)
+                me = ev.to_mesh()
+                t += sum(len(p.vertices) - 2 for p in me.polygons)
+                ev.to_mesh_clear()
+        linhas.append(f"{c.name}: {t:,} tri".replace(",", "."))
+        total += t
+    linhas.append(f"TOTAL: {total:,} triângulos".replace(",", "."))
+    return "\n".join(linhas)
+
+
+def exportar_jogo(caminho, portas_fechadas=True):
+    """
+    Exporta SÓ o carro (coleções 1 a 4) para .glb, pronto para Godot/Unity:
+      • modificadores aplicados (bevel) · materiais PBR (pintura com verniz, cromo, vidro, emissão)
+      • frente do carro → -Z do glTF (no Godot, -Z é a "frente" padrão) · Y para cima · metros
+      • nós separados: Roda_DE/DD/TE/TD (pivô no eixo, giram no X local) e Dobradica_* (portas)
+    A rua, as luzes e a câmera NÃO vão.
+    """
+    if portas_fechadas:
+        abrir_portas(0)
+    cena = bpy.context.scene
+    for o in cena.objects:
+        o.select_set(False)
+    n = 0
+    for k in (1, 2, 3, 4):
+        c = bpy.data.collections.get(COLECOES[k])
+        if not c:
+            continue
+        for o in c.objects:
+            o.hide_set(False)
+            o.select_set(True)
+            n += 1
+    if n == 0:
+        return "Nada para exportar: construa o carro antes (etapas 1 a 4)."
+    if not caminho.lower().endswith(".glb"):
+        caminho += ".glb"
+    bpy.ops.export_scene.gltf(filepath=caminho, export_format="GLB", use_selection=True,
+                              export_apply=True, export_yup=True)
+    import os
+    tam = os.path.getsize(caminho) / 1e6 if os.path.exists(caminho) else 0
+    return f"Exportado: {caminho} ({tam:.1f} MB, {n} objetos)\n" + triangulos()
+
+
+# ============================================================
+# 11. EXPORTAR PARA JOGO (Unity) — FBX com rodas e portas separadas
+# ============================================================
+def _faixa_branca_por_face(me, mat_faixa):
+    """O pneu tem a faixa branca feita no shader (não vai para a Unity). Aqui ela vira um material de verdade."""
+    me.materials.append(mat_faixa)
+    idx = len(me.materials) - 1
+    for f in me.polygons:
+        c = f.center
+        r = math.hypot(c.y, c.z)
+        if 0.252 < r < 0.322 and c.x > 0.015:
+            f.material_index = idx
+
+
+def exportar_unity(caminho, girar_frente=True, manter_no_blender=False):
+    """
+    Exporta o carro (sem a rua) em FBX pronto para a Unity:
+      AMARGEDOM (raiz)
+        ├─ AMG_Corpo                  carroceria + frente + turbos (modificadores aplicados)
+        ├─ AMG_Porta_Frente_Dir/Esq   origem na dobradiça (gire em Y na Unity para abrir)
+        ├─ AMG_Porta_Suicida_Dir/Esq  origem na dobradiça de trás
+        └─ AMG_Roda_DE/DD/TE/TD       origem no centro do eixo (para WheelCollider / girar)
+    Escala 1 unidade = 1 metro. girar_frente=True deixa a frente do carro no +Z da Unity.
+    Devolve os triângulos de cada peça.
+    """
+    from mathutils import Matrix
+    if bpy.context.mode != "OBJECT":
+        bpy.ops.object.mode_set(mode="OBJECT")
+    dg = bpy.context.evaluated_depsgraph_get()
+    R = Matrix.Rotation(math.pi, 4, "Z") if girar_frente else Matrix.Identity(4)
+    exp = colecao("_Exportar_Unity", limpar=True)
+    faixa = bpy.data.materials.get("AMG_Faixa_Branca") or bpy.data.materials.new("AMG_Faixa_Branca")
+    faixa.diffuse_color = (0.82, 0.82, 0.80, 1)
+    if faixa.use_nodes and faixa.node_tree.nodes.get("Principled BSDF"):
+        faixa.node_tree.nodes["Principled BSDF"].inputs["Base Color"].default_value = (0.82, 0.82, 0.80, 1)
+
+    def grupo(nome, objs, origem_mundo):
+        """Junta 'objs' numa malha só, com a origem em 'origem_mundo'."""
+        pr = R @ Vector(origem_mundo)
+        malhas = []
+        for o in objs:
+            if o.type not in {"MESH", "FONT", "CURVE"}:
+                continue
+            me = bpy.data.meshes.new_from_object(o.evaluated_get(dg))
+            if o.name.startswith("Pneu_"):
+                _faixa_branca_por_face(me, faixa)
+            me.transform(Matrix.Translation(-pr) @ R @ o.matrix_world)
+            malhas.append(me)
+        if not malhas:
+            return None
+        # junta tudo num bmesh, mapeando os materiais pelo nome
+        mats, final = [], bpy.data.meshes.new(nome)
+        bm = bmesh.new()
+        for me in malhas:
+            mapa = []
+            for m in me.materials:
+                if m not in mats:
+                    mats.append(m)
+                mapa.append(mats.index(m))
+            n_antes = len(bm.faces)
+            bm.from_mesh(me)
+            bm.faces.ensure_lookup_table()
+            for f in bm.faces[n_antes:]:
+                if mapa:
+                    f.material_index = mapa[min(f.material_index, len(mapa) - 1)]
+            bpy.data.meshes.remove(me)
+        bm.to_mesh(final)
+        bm.free()
+        for m in mats:
+            final.materials.append(m)
+        ob = bpy.data.objects.new(nome, final)
+        ob.location = pr
+        exp.objects.link(ob)
+        return ob
+
+    raiz = bpy.data.objects.new("AMARGEDOM", None)
+    exp.objects.link(raiz)
+    pecas = []
+    c1 = bpy.data.collections.get(COLECOES[1])
+    corpo_objs = [o for o in c1.objects if not (o.parent and o.parent.name.startswith("Dobradica_"))] if c1 else []
+    for k in (2, 4):
+        c = bpy.data.collections.get(COLECOES[k])
+        if c:
+            corpo_objs += list(c.objects)
+    pecas.append(grupo("AMG_Corpo", corpo_objs, (0, 0, 0)))
+    for pv in [o for o in bpy.data.objects if o.name.startswith("Dobradica_")]:
+        rot_antes = pv.rotation_euler.z
+        pv.rotation_euler.z = 0.0                     # exporta com a porta FECHADA
+        bpy.context.view_layer.update()
+        dg = bpy.context.evaluated_depsgraph_get()
+        nome = pv.name.replace("Dobradica_", "AMG_Porta_")
+        pecas.append(grupo(nome, list(pv.children), pv.matrix_world.translation))
+        pv.rotation_euler.z = rot_antes
+    bpy.context.view_layer.update()
+    dg = bpy.context.evaluated_depsgraph_get()
+    for nome in ("Roda_DE", "Roda_DD", "Roda_TE", "Roda_TD"):
+        e = bpy.data.objects.get(nome)
+        if e:
+            pecas.append(grupo("AMG_" + nome, list(e.children), e.matrix_world.translation))
+    pecas = [p for p in pecas if p is not None]
+    for p in pecas:
+        p.parent = raiz
+
+    # seleciona só o que vai para o FBX
+    for o in bpy.context.view_layer.objects:
+        o.select_set(False)
+    for o in [raiz] + pecas:
+        o.select_set(True)
+    bpy.context.view_layer.objects.active = raiz
+    bpy.ops.export_scene.fbx(
+        filepath=caminho, use_selection=True, object_types={"EMPTY", "MESH"},
+        apply_unit_scale=True, apply_scale_options="FBX_SCALE_UNITS", bake_space_transform=True,
+        axis_forward="-Z", axis_up="Y", use_mesh_modifiers=True, mesh_smooth_type="FACE",
+        add_leaf_bones=False, path_mode="AUTO")
+
+    linhas = [f"FBX salvo: {caminho}"]
+    total = 0
+    for p in pecas:
+        tri = sum(len(f.vertices) - 2 for f in p.data.polygons)
+        total += tri
+        linhas.append(f"  {p.name}: {tri:,} triângulos · {len(p.data.materials)} materiais".replace(",", "."))
+    linhas.append(f"  TOTAL: {total:,} triângulos".replace(",", "."))
+    if not manter_no_blender:
+        colecao("_Exportar_Unity", limpar=True)
+        bpy.data.objects.remove(bpy.data.objects["AMARGEDOM"], do_unlink=True) if bpy.data.objects.get("AMARGEDOM") else None
+        c = bpy.data.collections.get("_Exportar_Unity")
+        if c:
+            bpy.data.collections.remove(c)
+    return "\n".join(linhas)
 
 
 def girar_rodas(voltas_por_segundo=2.0, quadros=120, fps=30):

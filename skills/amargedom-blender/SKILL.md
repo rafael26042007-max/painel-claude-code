@@ -97,6 +97,26 @@ print(a.abrir_portas(70, animar=True, quadro=1, duracao=36))   # animação abri
 ```
 Para abrir na mão no Blender: selecione o Empty `Dobradica_...` e gire em **Z**.
 
+## Exportar para jogo (Unity)
+
+```python
+print(a.exportar_unity(r"C:\caminho\do\projeto_unity\Assets\Carros\AMARGEDOM.fbx"))
+```
+Gera um FBX só do carro (sem a rua), com escala 1 unidade = 1 m e a frente no +Z da Unity:
+
+| Objeto no FBX | Origem (pivô) | Para que serve na Unity |
+|---|---|---|
+| `AMARGEDOM` | chão, centro do carro | raiz do prefab (Rigidbody vai aqui) |
+| `AMG_Corpo` | igual à raiz | carroceria + frente + turbos numa malha só (~24 mil triângulos) |
+| `AMG_Porta_Frente_Dir/Esq`, `AMG_Porta_Suicida_Dir/Esq` | na dobradiça | abrir girando em **Y** |
+| `AMG_Roda_DE/DD/TE/TD` | centro do eixo | girar a roda / alinhar com o WheelCollider |
+
+Total ~46 mil triângulos (bom para o carro do jogador; para trânsito com muitos carros, use poucos AMARGEDOM ou um LOD).
+As portas saem FECHADAS mesmo se estiverem abertas no Blender. A faixa branca do pneu vira um material de verdade
+(`AMG_Faixa_Branca`), porque o efeito do shader do Blender não vai para a Unity.
+Se o carro aparecer de ré na Unity, exporte de novo com `girar_frente=False`.
+Exportar direto na pasta `Assets` do projeto Unity faz a Unity importar sozinha.
+
 ## Extras
 
 - Rodas girando (vídeo): `print(a.girar_rodas(voltas_por_segundo=2, quadros=120))`
