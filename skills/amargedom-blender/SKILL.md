@@ -45,7 +45,7 @@ Se `bpy.data.filepath` estiver vazio, avise o usuário para salvar o arquivo (Fi
 | Etapa | Chamada | O que faz | Coleção |
 |---|---|---|---|
 | 0 | `print(a.apagar_padrao())` | tira o cubo, a câmera e a luz de fábrica | — |
-| 1 | `print(a.carroceria()); print(a.salvar())` | perfil lateral extrudado, cabine, para-lamas alargados, 3 vidros por lado com moldura, para-brisa, frestas, maçanetas, frisos, retrovisores, lanternas, nome na traseira | `AMARGEDOM_Carroceria` |
+| 1 | `print(a.carroceria()); print(a.salvar())` | perfil lateral extrudado, cabine, para-lamas alargados, **portas de verdade** (frente + **suicida**, com dobradiça), 3 vidros por lado com moldura, para-brisa, frestas, maçanetas, frisos, retrovisores, lanternas, nome na traseira | `AMARGEDOM_Carroceria` |
 | 2 | `print(a.frente()); print(a.salvar())` | grade alta com 21 aletas, ornamento ORIGINAL (asas + "A"), 4 faróis com anel de LED, para-choque com 7 telas | `AMARGEDOM_Frente` |
 | 3 | `print(a.rodas()); print(a.salvar())` | 4 rodas com 48 raios de arame, faixa branca, calota; cada roda tem um Empty `Roda_DE/DD/TE/TD` no eixo (gira em X) | `AMARGEDOM_Rodas` |
 | 4 | `print(a.turbos()); print(a.salvar())` | 4 tubos cromados por lado com brilho azul + entrada de ar com tela | `AMARGEDOM_Turbos` |
@@ -76,6 +76,26 @@ print(a.carroceria()); print(a.frente()); print(a.rodas()); print(a.turbos())
 Medidas em `a.P`: comprimento, largura, altura, entre_eixos, vao_livre, linha_cintura,
 largura_cabine, raio_roda, largura_pneu, raio_arco, nome. Depois de mudar largura/entre-eixos,
 refaça **1, 2, 3 e 4** (elas dependem umas das outras).
+
+## Portas (porta suicida)
+
+Cada lado tem 2 portas que abrem de verdade, cada uma presa num Empty de dobradiça:
+
+| Porta | Dobradiça (Empty) | Abre |
+|---|---|---|
+| da frente | `Dobradica_Frente_Dir` / `_Esq` — na **frente** da porta | normal |
+| **suicida** (de trás) | `Dobradica_Suicida_Dir` / `_Esq` — **atrás** da porta | ao contrário, para trás |
+
+As duas se encontram na fresta do meio, com as maçanetas juntas. A 3ª janela é fixa.
+O vidro, a moldura, o friso e a maçaneta de cada porta vão junto quando ela abre.
+
+```python
+print(a.abrir_portas(70))                         # abre as 4
+print(a.abrir_portas(70, quais=("Suicida",)))     # só as suicidas
+print(a.abrir_portas(0))                          # fecha
+print(a.abrir_portas(70, animar=True, quadro=1, duracao=36))   # animação abrindo
+```
+Para abrir na mão no Blender: selecione o Empty `Dobradica_...` e gire em **Z**.
 
 ## Extras
 

@@ -20,7 +20,7 @@ import bpy
 import bmesh
 from mathutils import Vector
 
-VERSAO = "1.0"
+VERSAO = "1.1"
 
 # ============================================================
 # 1. MEDIDAS (mude aqui e rode a etapa de novo)
@@ -38,6 +38,9 @@ P = {
     "raio_arco": 0.405,      # m (recorte do para-lama; pouco maior que o pneu = pneu "entrando")
     "nome": "AMARGEDOM",
 }
+
+# fresta da frente da porta dianteira, fresta do meio (onde as portas se encontram), dobradiça da suicida
+Y_PORTA = (1.13, -0.22, -1.05)
 
 COLECOES = {
     1: "AMARGEDOM_Carroceria",
@@ -397,13 +400,61 @@ def carroceria():
             out.append((y + vy / n * d, z + vz / n * d))
         return out
 
+    # --- PORTAS DE VERDADE (peças separadas com dobradiça) ---
+    # Por lado: porta da FRENTE (dobradiça na frente) + porta SUICIDA (dobradiça atrás, abre
+    # ao contrário); as duas se encontram na fresta do meio, com as maçanetas juntas ("coach doors").
+    # A 3ª janela é lateral fixa (limusine).
+    z_porta0, z_porta1 = 0.17, zc - 0.004          # de cima do friso da saia até a linha de cintura
+    folga = 0.002                                 # metade da fresta de 4 mm
+    portas_def = {                                # nome: (y da frente, y de trás, y da dobradiça, janela)
+        "Frente": (Y_PORTA[0], Y_PORTA[1], Y_PORTA[0], 1),
+        "Suicida": (Y_PORTA[1], Y_PORTA[2], Y_PORTA[2], 2),
+    }
+
+    def inv_pivo(pv):
+        from mathutils import Matrix
+        return Matrix.Translation(pv.location).inverted()
+
+    def prender(o, pv):
+        o.parent = pv
+        o.matrix_parent_inverse = inv_pivo(pv)
+
     for s, lado in ((1, "Dir"), (-1, "Esq")):
-        for i, j in enumerate(janelas, 1):
-            xa = s * (Wc + 0.001)
-            xb = s * (Wc + 0.006)
-            perfil_extrudado(f"Moldura_{lado}_{i}", inflar(j, 0.025), min(xa, xb), max(xa, xb), col, M["cromo"])
-            xg0, xg1 = s * (Wc + 0.006), s * (Wc + 0.010)
-            perfil_extrudado(f"Vidro_{lado}_{i}", j, min(xg0, xg1), max(xg0, xg1), col, M["vidro"])
+        for tipo, (yf, yt, yd, jan) in portas_def.items():
+            pv = bpy.data.objects.new(f"Dobradica_{tipo}_{lado}", None)
+            pv.empty_display_type = "SINGLE_ARROW"
+            pv.empty_display_size = 0.3
+            pv.location = (s * (W + 0.004), yd, 0.0)
+            col.objects.link(pv)
+            # chapa da porta (sai 4 mm da lateral), um pouco para dentro da lataria
+            x0, x1 = sorted((s * (W - 0.03), s * (W + 0.004)))
+            ret = [(yf - folga, z_porta0), (yf - folga, z_porta1), (yt + folga, z_porta1), (yt + folga, z_porta0)]
+            porta = perfil_extrudado(f"Porta_{tipo}_{lado}", ret, x0, x1, col, M["pintura"], bev=0.004)
+            prender(porta, pv)
+            # vão escuro atrás da porta (só aparece com ela aberta)
+            vx0, vx1 = sorted((s * (W + 0.0003), s * (W + 0.0013)))
+            vao = perfil_extrudado(f"Vao_Porta_{tipo}_{lado}", [(yf - 0.03, z_porta0 + 0.03), (yf - 0.03, z_porta1 - 0.03),
+                                   (yt + 0.03, z_porta1 - 0.03), (yt + 0.03, z_porta0 + 0.03)], vx0, vx1, col, M["fosco"])
+            # janela da porta: moldura + vidro vão junto com ela
+            j = janelas[jan - 1]
+            xa, xb = sorted((s * (Wc + 0.001), s * (Wc + 0.006)))
+            prender(perfil_extrudado(f"Moldura_{lado}_{jan}", inflar(j, 0.025), xa, xb, col, M["cromo"]), pv)
+            xg0, xg1 = sorted((s * (Wc + 0.006), s * (Wc + 0.010)))
+            prender(perfil_extrudado(f"Vidro_{lado}_{jan}", j, xg0, xg1, col, M["vidro"]), pv)
+            xv0, xv1 = sorted((s * (Wc + 0.0002), s * (Wc + 0.0009)))
+            perfil_extrudado(f"Vao_Janela_{lado}_{jan}", j, xv0, xv1, col, M["fosco"])
+            # friso da cintura e maçaneta (perto da fresta do meio) vão na porta
+            prender(caixa(f"Friso_Porta_{tipo}_{lado}", (0.02, (yf - yt) - 0.01, 0.022),
+                          (s * (W + 0.012), (yf + yt) / 2, zc - 0.035), col, M["cromo"], 0.005), pv)
+            y_mac = Y_PORTA[1] + (0.12 if tipo == "Frente" else -0.12)
+            prender(caixa(f"Macaneta_{tipo}_{lado}", (0.03, 0.16, 0.025), (s * (W + 0.016), y_mac, zc - 0.13),
+                          col, M["cromo"], 0.008), pv)
+        # 3ª janela: fixa
+        j = janelas[2]
+        xa, xb = sorted((s * (Wc + 0.001), s * (Wc + 0.006)))
+        perfil_extrudado(f"Moldura_{lado}_3", inflar(j, 0.025), xa, xb, col, M["cromo"])
+        xg0, xg1 = sorted((s * (Wc + 0.006), s * (Wc + 0.010)))
+        perfil_extrudado(f"Vidro_{lado}_3", j, xg0, xg1, col, M["vidro"])
 
     # --- para-brisa e vidro traseiro (placas no plano inclinado, levemente para fora) ---
     def placa_inclinada(nome, y0, z0, y1, z1, x, folga, mat):
@@ -425,12 +476,13 @@ def carroceria():
     # --- frestas das portas (4 mm) e maçanetas ---
     for s, lado in ((1, "Dir"), (-1, "Esq")):
         x = s * (W + 0.0015)
-        for k, y in enumerate((1.13, -0.22, -1.05, -2.18)):
-            caixa(f"Fresta_{lado}_{k}", (0.003, 0.004, zc - zb - 0.12), (x, y, (zc + zb) / 2 + 0.02), col, M["fosco"])
-        for k, y in enumerate((-0.12, -0.95, -2.05)):
-            caixa(f"Macaneta_{lado}_{k}", (0.03, 0.16, 0.025), (s * (W + 0.012), y, zc - 0.13), col, M["cromo"], 0.008)
-        # frisos cromados: cintura e saia
-        caixa(f"Friso_Cintura_{lado}", (0.02, P["comprimento"] - 0.25, 0.022), (s * (W + 0.008), 0, zc - 0.035), col, M["cromo"], 0.005)
+        for k, y in enumerate(Y_PORTA):
+            caixa(f"Fresta_{lado}_{k}", (0.003, 0.004, z_porta1 - z_porta0), (x, y, (z_porta0 + z_porta1) / 2), col, M["fosco"])
+        # frisos cromados: cintura (só nas partes fixas; nas portas o friso vai junto) e saia
+        yfr0, yfr1 = Y_PORTA[0] + 0.005, L - 0.125
+        caixa(f"Friso_Cintura_Frente_{lado}", (0.02, yfr1 - yfr0, 0.022), (s * (W + 0.008), (yfr0 + yfr1) / 2, zc - 0.035), col, M["cromo"], 0.005)
+        ytr0, ytr1 = -L + 0.125, Y_PORTA[2] - 0.005
+        caixa(f"Friso_Cintura_Tras_{lado}", (0.02, ytr1 - ytr0, 0.022), (s * (W + 0.008), (ytr0 + ytr1) / 2, zc - 0.035), col, M["cromo"], 0.005)
         caixa(f"Friso_Saia_{lado}", (0.025, ee * 2 - 2 * ra - 0.06, 0.05), (s * (W + 0.010), 0, zb + 0.10), col, M["cromo"], 0.008)
         # retrovisor
         caixa(f"Retrovisor_{lado}", (0.07, 0.10, 0.12), (s * (Wc + 0.20), 1.00, 1.20), col, M["cromo"], 0.02)
@@ -905,6 +957,32 @@ def construir(etapas="1234567", motor="EEVEE", salvar_arquivo=True):
     if salvar_arquivo:
         linhas.append(salvar())
     return "\n".join(linhas)
+
+
+def abrir_portas(angulo=70, quais=("Frente", "Suicida"), lados=("Dir", "Esq"), animar=False, quadro=1, duracao=36):
+    """
+    Abre as portas (graus). A da frente gira pela dobradiça da frente; a SUICIDA pela de trás,
+    abrindo ao contrário. angulo=0 fecha. animar=True grava chaves: fechada no 'quadro' e aberta
+    em 'quadro + duracao'.
+    """
+    feitos = []
+    for lado in lados:
+        s = 1 if lado == "Dir" else -1
+        for tipo in quais:
+            pv = bpy.data.objects.get(f"Dobradica_{tipo}_{lado}")
+            if pv is None:
+                continue
+            sinal = 1 if tipo == "Frente" else -1      # suicida abre para o outro lado
+            alvo = math.radians(angulo) * sinal * s
+            if animar:
+                pv.rotation_euler.z = 0.0
+                pv.keyframe_insert("rotation_euler", index=2, frame=quadro)
+                pv.rotation_euler.z = alvo
+                pv.keyframe_insert("rotation_euler", index=2, frame=quadro + duracao)
+            else:
+                pv.rotation_euler.z = alvo
+            feitos.append(f"{tipo}_{lado}")
+    return f"Portas {', '.join(feitos) or 'nenhuma'} → {angulo}°" + (" (animado)" if animar else "")
 
 
 def girar_rodas(voltas_por_segundo=2.0, quadros=120, fps=30):
