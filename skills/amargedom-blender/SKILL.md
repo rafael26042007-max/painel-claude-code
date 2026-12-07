@@ -1,5 +1,6 @@
 ---
 name: amargedom-blender
+version: "1.3"
 description: Use para modelar, refazer, ajustar ou renderizar no Blender (ferramentas mcp__blender__) a limusine fictícia AMARGEDOM e a rua de paralelepípedo à noite. O carro inteiro já está pronto em código (scripts/amargedom.py) — chame as funções, não modele na mão.
 ---
 

@@ -1,5 +1,6 @@
 ---
 name: blender-mcp-animacao
+version: "1.5.1"
 description: Use sempre que for ANIMAR algo no Blender pelas ferramentas mcp__blender__ (MCP for Blender) — motor girando com pistões e bielas, engrenagens, objetos girando ou quicando, câmera orbitando, render de vídeo MP4 e exportar animação para Unity (FBX) ou web (GLB). Traz biblioteca anim3d, receitas testadas no Blender 5.3 e erros comuns.
 ---
 

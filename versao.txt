@@ -1,4 +1,4 @@
-1.7.1
-- Botão Parar consertado: antes, se o Claude Code não fechasse sozinho, o Painel ficava em "Parando…" para sempre. Agora ele derruba o processo inteiro (inclusive o node.exe que roda por baixo) e libera a tela em no máximo 15 s.
-- Depois de parar aparece "⏹ Parado." e o Painel não mostra mais erro falso (como "ollama pull <modelo>") por causa da parada.
-- Parar não congela mais a janela enquanto espera.
+1.8.0
+- Skills agora mostram a VERSÃO na lista (ex.: "amargedom-blender · v1.3").
+- Botão novo "🔄 Atualizar skills" na página Skills: compara as suas skills com as do GitHub do Painel, mostra o que tem de novo (v1.2 → v1.3) e instala com um clique.
+- Atenção: o botão "Atualizar" do menu atualiza só o app. Para as skills, use o "🔄 Atualizar skills".

@@ -1,5 +1,6 @@
 ---
 name: blender-mcp-modelagem
+version: "1.7.1"
 description: Use sempre que for modelar, editar, montar, medir ou conferir objetos 3D no Blender pelas ferramentas mcp__blender__ (MCP for Blender) — peças mecânicas, motores, engrenagens, parafusos, caixas, cenas em escala real. Traz biblioteca pronta (mcp3d), fluxo em etapas, receitas testadas e erros comuns.
 ---
 

@@ -455,9 +455,29 @@ def ler_frontmatter(texto):
                     i += 1
                     partes.append(linhas[i].strip())
                 valor = " ".join(p for p in partes if p)
+            elif valor == "":
+                # bloco aninhado simples (ex.: metadata:\n  version: "1.2") → chaves "metadata.version"
+                while i + 1 < len(linhas) and linhas[i + 1].startswith((" ", "\t")):
+                    i += 1
+                    m2 = re.match(r"^\s+([A-Za-z0-9_-]+)\s*:\s*(.*)$", linhas[i])
+                    if m2:
+                        dados[f"{chave}.{m2.group(1)}"] = m2.group(2).strip().strip("\"'")
             dados[chave] = valor.strip("\"'")
         i += 1
     return dados
+
+
+def versao_skill(fm):
+    """Versão da skill: 'version:' no topo do SKILL.md (ou metadata.version). '' se não tiver."""
+    return (fm.get("version") or fm.get("versao") or fm.get("metadata.version") or "").strip()
+
+
+def _numeros_versao(v):
+    """'1.7.1' -> (1, 7, 1). Sem versão -> (0,)."""
+    try:
+        return tuple(int(x) for x in (v or "0").strip().lstrip("v").split("."))
+    except ValueError:
+        return (0,)
 
 
 def slug(texto):
@@ -477,6 +497,7 @@ def listar_skills(escopo, cwd=None):
                     "pasta": d.name,
                     "nome": fm.get("name", d.name),
                     "descricao": fm.get("description", ""),
+                    "versao": versao_skill(fm),
                     "arquivos": sum(1 for p in d.rglob("*") if p.is_file()),
                 })
     return saida, pasta
@@ -547,6 +568,7 @@ def achar_skills_em(pasta):
             "nome": slug(fm.get("name") or d.name),
             "tem_nome": bool(fm.get("name")),
             "descricao": fm.get("description", ""),
+            "versao": versao_skill(fm),
         })
     return achadas
 
@@ -643,6 +665,36 @@ class VarreduraGitHub:
 # ============================================================
 # 6. GERAR UM SKILL.md USANDO O PRÓPRIO CLAUDE CODE
 # ============================================================
+# ------------------------------------------------------------
+# Atualização das skills a partir do repositório do Painel
+# ------------------------------------------------------------
+REPO_SKILLS = "https://github.com/rafael26042007-max/painel-claude-code/tree/main/skills"
+
+
+def verificar_skills(escopo, cwd=None, url=REPO_SKILLS):
+    """
+    Compara as skills do repositório com as instaladas.
+    Devolve (varredura, lista). Cada item da lista:
+      {"id", "nome", "local", "remota", "estado"}  estado = "atualizar" | "nova" | "em_dia"
+    Use varredura.instalar([...ids...], escopo, cwd, sobrescrever=True) e depois varredura.limpar().
+    """
+    v = VarreduraGitHub(url)
+    instaladas, _ = listar_skills(escopo, cwd)
+    locais = {s["pasta"]: s for s in instaladas}
+    lista = []
+    for s in v.skills:
+        loc = locais.get(s["nome"])
+        if loc is None:
+            estado = "nova"
+        elif _numeros_versao(s["versao"]) > _numeros_versao(loc["versao"]):
+            estado = "atualizar"
+        else:
+            estado = "em_dia"
+        lista.append({"id": s["id"], "nome": s["nome"], "local": loc["versao"] if loc else "",
+                      "remota": s["versao"], "estado": estado})
+    return v, lista
+
+
 def gerar_skill(pedido, cfg):
     exe = achar_claude()
     if not exe:

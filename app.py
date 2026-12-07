@@ -894,13 +894,18 @@ class PaginaSkills(QWidget):
         for i, (rotulo, func, nome_obj) in enumerate([
                 ("Nova skill", self.nova, "primario"), ("Editar", self.editar, ""),
                 ("Apagar", self.apagar, "perigo"), ("Abrir pasta", self.abrir, ""),
-                ("Atualizar", self.atualizar, "")]):
+                ("Recarregar lista", self.atualizar, ""), ("🔄 Atualizar skills", self.procurar_atualizacoes, "primario")]):
             b = QPushButton(rotulo)
             if nome_obj:
                 b.setObjectName(nome_obj)
             b.clicked.connect(func)
             botoes.addWidget(b, i // 3, i % 3)
+            if func == self.procurar_atualizacoes:
+                self.botao_upd = b
+                b.setToolTip("Compara as suas skills com as do repositório do Painel no GitHub\n"
+                             "e instala as versões novas.")
         lay.addLayout(botoes)
+        self.remotas = {}            # nome -> versão no GitHub (depois de procurar)
 
         aviso = QLabel("Skills novas valem na próxima mensagem. Numa sessão aberta no terminal, use /reload-skills.")
         aviso.setWordWrap(True)
@@ -922,11 +927,60 @@ class PaginaSkills(QWidget):
         self.caminho.setText(f"📁 {pasta}   —   {len(skills)} skill(s)")
         for s in skills:
             desc = s["descricao"] or "(sem description)"
-            item = QListWidgetItem(f"{s['nome']}\n{desc}\n{s['arquivos']} arquivo(s)")
+            ver = f"v{s['versao']}" if s["versao"] else "sem versão"
+            rem = self.remotas.get(s["pasta"])
+            if rem and nucleo._numeros_versao(rem) > nucleo._numeros_versao(s["versao"]):
+                ver += f"   🔄 v{rem} disponível"
+            elif rem:
+                ver += "   ✅ em dia"
+            item = QListWidgetItem(f"{s['nome']}   ·   {ver}\n{desc}\n{s['arquivos']} arquivo(s)")
             item.setData(Qt.UserRole, s["pasta"])
             self.lista.addItem(item)
         if not skills:
             self.lista.addItem("Nenhuma skill aqui ainda. Vá em “Instalar” ou clique em “Nova skill”.")
+
+    def procurar_atualizacoes(self):
+        """Procura versões novas das skills no GitHub do Painel e oferece instalar."""
+        escopo, cwd = self.escopo(), self.janela.cfg["cwd"]
+        self.botao_upd.setEnabled(False)
+        self.caminho.setText("Procurando atualizações das skills no GitHub…")
+
+        def pronto(res):
+            self.botao_upd.setEnabled(True)
+            v, lista = res
+            self.remotas = {x["nome"]: x["remota"] for x in lista}
+            self.atualizar()
+            pendentes = [x for x in lista if x["estado"] in ("atualizar", "nova")]
+            linhas = []
+            for x in lista:
+                if x["estado"] == "atualizar":
+                    linhas.append(f"🔄  {x['nome']}:  v{x['local'] or '?'}  →  v{x['remota'] or '?'}")
+                elif x["estado"] == "nova":
+                    linhas.append(f"➕  {x['nome']}:  v{x['remota'] or '?'}  (não instalada)")
+                else:
+                    linhas.append(f"✅  {x['nome']}:  v{x['local'] or '?'}  (em dia)")
+            if not pendentes:
+                v.limpar()
+                QMessageBox.information(self, "Skills", "Todas as skills estão em dia.\n\n" + "\n".join(linhas))
+                return
+            r = QMessageBox.question(self, "Atualizar skills",
+                                     "\n".join(linhas) + f"\n\nInstalar {len(pendentes)} skill(s) agora?")
+            try:
+                if r == QMessageBox.Yes:
+                    feitas = v.instalar([x["id"] for x in pendentes], escopo, cwd, sobrescrever=True)
+                    QMessageBox.information(self, "Skills", "Atualizadas: " + ", ".join(feitas) +
+                                            "\n\nValem a partir da próxima mensagem.")
+            except Exception as e:  # noqa: BLE001
+                QMessageBox.warning(self, "Erro", str(e))
+            finally:
+                v.limpar()
+                self.atualizar()
+
+        def falhou(msg):
+            self.botao_upd.setEnabled(True)
+            self.atualizar()
+            QMessageBox.warning(self, "Skills", f"Não consegui verificar no GitHub:\n{msg}")
+        rodar(self, nucleo.verificar_skills, escopo, cwd, ok=pronto, erro=falhou)
 
     def selecionada(self):
         item = self.lista.currentItem()

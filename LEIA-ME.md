@@ -33,7 +33,7 @@ Deixe o Ollama aberto. Para usar a conta da Anthropic, troque **Conexão** para 
 | Aba | O que faz |
 |---|---|
 | Chat | Conversa com o Claude Code numa pasta de trabalho. Continua a mesma sessão até você clicar em “Nova conversa”. Comece a mensagem com `/nome-da-skill` para chamar uma skill. |
-| Skills | Lista, cria, edita e apaga skills pessoais (`~/.claude/skills`) ou do projeto (`<pasta>/.claude/skills`). |
+| Skills | Lista (com a versão de cada uma), cria, edita e apaga skills pessoais (`~/.claude/skills`) ou do projeto (`<pasta>/.claude/skills`). O botão **🔄 Atualizar skills** compara com as skills deste repositório e instala as versões novas. |
 | Instalar | Modelos prontos (Blender, Three.js, OpenSCAD, Unity…), gerar skill nova com o Claude Code, instalar do GitHub ou de um `.zip`/`.skill`. |
 | Plugins | Roda `claude plugin …` (ex.: `marketplace add anthropics/skills`). |
 
@@ -59,3 +59,8 @@ Quando algo é negado aparece “⚠ Permissão negada” na conversa.
 | `modelos.py` | Skills prontas. Para adicionar outra, inclua um item na lista `MODELOS` |
 
 A configuração (pasta, conexão, modelo, modo) fica em `~/.painel-claude-code.json`.
+
+
+## Versão das skills
+
+Cada `SKILL.md` deste repositório tem uma linha `version: "x.y.z"` no cabeçalho. Ao mudar uma skill, **aumente essa versão** — é assim que o botão “🔄 Atualizar skills” do Painel percebe que tem coisa nova.
