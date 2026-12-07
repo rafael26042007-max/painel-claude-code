@@ -45,8 +45,8 @@ Se `bpy.data.filepath` estiver vazio, avise o usuário para salvar o arquivo (Fi
 | Etapa | Chamada | O que faz | Coleção |
 |---|---|---|---|
 | 0 | `print(a.apagar_padrao())` | tira o cubo, a câmera e a luz de fábrica | — |
-| 1 | `print(a.carroceria()); print(a.salvar())` | perfil lateral extrudado, cabine, para-lamas alargados, **portas de verdade** (frente + **suicida**, com dobradiça), 3 vidros por lado com moldura, para-brisa, frestas, maçanetas, frisos, retrovisores, lanternas, nome na traseira | `AMARGEDOM_Carroceria` |
-| 2 | `print(a.frente()); print(a.salvar())` | grade alta com 21 aletas, ornamento ORIGINAL (asas + "A"), 4 faróis com anel de LED, para-choque com 7 telas | `AMARGEDOM_Frente` |
+| 1 | `print(a.carroceria()); print(a.salvar())` | perfil lateral extrudado com quinas arredondadas, cabine que afina para cima (tumblehome), para-lamas **esculpidos** (seção varrida no arco), capô com centro levantado e friso, vinco no ombro, lanternas verticais, para-lamas alargados, **portas de verdade** (frente + **suicida**, com dobradiça), 3 vidros por lado com moldura, para-brisa, frestas, maçanetas, frisos, retrovisores, lanternas, nome na traseira | `AMARGEDOM_Carroceria` |
+| 2 | `print(a.frente()); print(a.salvar())` | cápsulas arredondadas dos faróis, grade alta com topo em frontão e 21 aletas, ornamento ORIGINAL (asas + "A"), 4 faróis com anel de LED, para-choque com 7 telas e cantos dobrando para a lateral | `AMARGEDOM_Frente` |
 | 3 | `print(a.rodas()); print(a.salvar())` | 4 rodas com 48 raios de arame, faixa branca, calota; cada roda tem um Empty `Roda_DE/DD/TE/TD` no eixo (gira em X) | `AMARGEDOM_Rodas` |
 | 4 | `print(a.turbos()); print(a.salvar())` | 4 tubos cromados por lado com brilho azul + entrada de ar com tela | `AMARGEDOM_Turbos` |
 | 6 | `print(a.cenario()); print(a.salvar())` | rua de paralelepípedo, meio-fio, calçada, grama, muro, 4 casas com janela acesa, árvores, 2 postes (luz quente perto, fria longe), fios | `Rua` |
@@ -61,8 +61,8 @@ Os materiais (etapa 5) são criados automaticamente pelas etapas.
 print(a.relatorio())   # carro inteiro: deve dar ~2,6 x 6,8 x 1,50 m, de z=0,000 até z=1,500
 ```
 
-Medidas esperadas por coleção: carroceria ~2,63 × 6,59 × 1,44 m (z de 0,06 a 1,50) · frente ~2,46 m de largura ·
-rodas ~2,44 × 5,05 × 0,75 m (z de 0 a 0,75) · turbos z de 0,42 a 0,80.
+Medidas esperadas por coleção (v1.2): carroceria ~2,57 × 6,59 × 1,44 m, 83 objetos (z de 0,06 a 1,50) ·
+frente ~2,48 × 0,58 m, 71 objetos · rodas ~2,44 × 5,05 × 0,75 m (z de 0 a 0,75) · turbos ~2,76 m de largura, z de 0,42 a 0,81.
 
 ## Ajustes (mude a medida e rode a etapa de novo)
 

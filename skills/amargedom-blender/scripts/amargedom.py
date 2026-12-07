@@ -20,7 +20,7 @@ import bpy
 import bmesh
 from mathutils import Vector
 
-VERSAO = "1.1"
+VERSAO = "1.2"
 
 # ============================================================
 # 1. MEDIDAS (mude aqui e rode a etapa de novo)
@@ -207,6 +207,93 @@ def placa(nome, pontos, col, mat, pai=None):
     return _obj(nome, me, col, mat, (0, 0, 0), pai)
 
 
+def prisma_afunilado(nome, pontos_yz, wfun, col, mat, bev=0.0, lado=0, off0=0.0, off1=0.0, pai=None):
+    """
+    Como perfil_extrudado, mas a largura muda com a altura: x = ±wfun(z).
+    lado=0 → peça inteira (de -w a +w, ex.: cabine com "tumblehome", mais estreita em cima).
+    lado=±1 → chapa fina só de um lado, de w+off0 até w+off1 (vidros e molduras inclinados).
+    """
+    me = bpy.data.meshes.new(nome)
+    bm = bmesh.new()
+    if lado == 0:
+        xa = [-wfun(z) for _, z in pontos_yz]
+        xb = [wfun(z) for _, z in pontos_yz]
+    else:
+        xa = [lado * (wfun(z) + off0) for _, z in pontos_yz]
+        xb = [lado * (wfun(z) + off1) for _, z in pontos_yz]
+    a = [bm.verts.new((x, y, z)) for x, (y, z) in zip(xa, pontos_yz)]
+    b = [bm.verts.new((x, y, z)) for x, (y, z) in zip(xb, pontos_yz)]
+    n = len(pontos_yz)
+    bm.faces.new(a)
+    bm.faces.new(list(reversed(b)))
+    for i in range(n):
+        j = (i + 1) % n
+        bm.faces.new((a[i], a[j], b[j], b[i]))
+    bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+    bm.to_mesh(me)
+    bm.free()
+    o = _obj(nome, me, col, mat, (0, 0, 0), pai)
+    if bev > 0:
+        bevel(o, bev, 3)
+    return o
+
+
+def prisma_xz(nome, pontos_xz, y0, y1, col, mat, bev=0.0):
+    """Polígono visto de FRENTE (plano XZ) esticado de y0 até y1 (ex.: topo da grade em frontão)."""
+    me = bpy.data.meshes.new(nome)
+    bm = bmesh.new()
+    a = [bm.verts.new((x, y0, z)) for x, z in pontos_xz]
+    b = [bm.verts.new((x, y1, z)) for x, z in pontos_xz]
+    n = len(pontos_xz)
+    bm.faces.new(a)
+    bm.faces.new(list(reversed(b)))
+    for i in range(n):
+        j = (i + 1) % n
+        bm.faces.new((a[i], a[j], b[j], b[i]))
+    bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+    bm.to_mesh(me)
+    bm.free()
+    o = _obj(nome, me, col, mat)
+    if bev > 0:
+        bevel(o, bev, 3)
+    return o
+
+
+def aba_paralama(nome, yc, zc, r, z_corte, x_lado, s, col, mat, passos=28):
+    """
+    Para-lama ESCULPIDO: um perfil (seção) varrido ao longo do arco da roda.
+    A seção sai da lataria, faz uma "barriga" para fora e volta inclinada — como nas referências.
+    """
+    secao = [(0.0, -0.02), (0.0, 0.050), (0.02, 0.072), (0.07, 0.068), (0.13, 0.035), (0.18, -0.005)]
+    dz = z_corte - zc
+    a0 = math.pi - math.asin(dz / r)
+    a1 = math.asin(dz / r)
+    me = bpy.data.meshes.new(nome)
+    bm = bmesh.new()
+    aneis = []
+    for i in range(passos + 1):
+        t = a0 + (a1 - a0) * i / passos
+        c, sn = math.cos(t), math.sin(t)
+        anel = []
+        for dr, dx in secao:
+            rr = r + dr
+            z = max(zc + rr * sn, z_corte - 0.01)
+            anel.append(bm.verts.new((s * (x_lado + dx), yc + rr * c, z)))
+        aneis.append(anel)
+    k = len(secao)
+    for i in range(passos):
+        for j in range(k):
+            jj = (j + 1) % k
+            bm.faces.new((aneis[i][j], aneis[i][jj], aneis[i + 1][jj], aneis[i + 1][j]))
+    bm.faces.new(aneis[0])
+    bm.faces.new(list(reversed(aneis[-1])))
+    bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+    bm.to_mesh(me)
+    bm.free()
+    _suave(me, 50)
+    return _obj(nome, me, col, mat)
+
+
 def texto(nome, corpo, tamanho, centro, rot, col, mat, espessura=0.006):
     """Letras de verdade (malha), centralizadas."""
     cu = bpy.data.curves.new(nome + "_txt", "FONT")
@@ -367,21 +454,37 @@ def carroceria():
               (-L + 0.08, zc), (-L, zc - 0.07), (-L, zb + 0.16), (-L + 0.10, zb)]
     perfil += _arco(-ee, rz, ra, zb)    # arco traseiro (de trás para a frente, por cima)
     perfil += _arco(+ee, rz, ra, zb)    # arco dianteiro
-    corpo = perfil_extrudado("Corpo", perfil, -W, W, col, M["pintura"], bev=0.008)
+    corpo = perfil_extrudado("Corpo", perfil, -W, W, col, M["pintura"])
+    bevel(corpo, 0.028, 4, 30)                # quinas bem arredondadas (lataria "esculpida")
 
     # --- cabine (parte dos vidros), um pouco mais estreita ---
     Wc = P["largura_cabine"] / 2
     zt = P["altura"]
-    cab = [(1.20, zc), (0.55, zt - 0.02), (0.50, zt), (-1.80, zt), (-1.85, zt - 0.02), (-2.30, zc)]
-    perfil_extrudado("Cabine", cab, -Wc, Wc, col, M["pintura"], bev=0.012)
+    cab = [(1.20, zc - 0.01), (0.55, zt - 0.02), (0.50, zt), (-1.80, zt), (-1.85, zt - 0.02), (-2.30, zc - 0.01)]
 
-    # --- para-lamas alargados (aba em volta de cada arco, dos dois lados) ---
+    def wcab(z):
+        """Largura (metade) da cabine na altura z: fecha 10 cm até o teto ("tumblehome")."""
+        t = max(0.0, min(1.0, (z - zc) / (zt - zc)))
+        return Wc - 0.10 * t
+
+    prisma_afunilado("Cabine", cab, wcab, col, M["pintura"], bev=0.03)
+
+    # --- para-lamas ESCULPIDOS (seção varrida em volta de cada arco, dos dois lados) ---
     for yc, nome in ((ee, "D"), (-ee, "T")):
-        ext = _arco(yc, rz, ra + 0.065, zb + 0.03, 24)
-        inn = list(reversed(_arco(yc, rz, ra, zb + 0.03, 24)))
         for s, lado in ((1, "Dir"), (-1, "Esq")):
-            x0, x1 = (W - 0.01, W + 0.045) if s > 0 else (-W - 0.045, -W + 0.01)
-            perfil_extrudado(f"ParaLama_{nome}_{lado}", ext + inn, x0, x1, col, M["pintura"], bev=0.006)
+            aba_paralama(f"ParaLama_{nome}_{lado}", yc, rz, ra, zb + 0.02, W, s, col, M["pintura"])
+
+    # --- capô com o centro levantado e friso cromado no meio (estilo luxo britânico) ---
+    caixa("Capo_Centro", (0.74, L - 1.36, 0.024), (0, (L + 1.34) / 2 - 0.02, zc + 0.010), col, M["pintura"], 0.011)
+    caixa("Capo_Friso", (0.018, L - 1.40, 0.008), (0, (L + 1.34) / 2 - 0.02, zc + 0.024), col, M["cromo"], 0.003)
+    # porta-malas com a tampa levemente levantada
+    caixa("PortaMalas_Tampa", (W * 2 - 0.36, L - 2.47, 0.016), (0, -(L + 2.45) / 2, zc + 0.006), col, M["pintura"], 0.007)
+
+    # --- vinco do ombro (lateral esculpida, cor do carro) nas partes fixas ---
+    zv = 0.80
+    for s, lado in ((1, "Dir"), (-1, "Esq")):
+        for k, (ya, yb) in enumerate(((L - 0.12, ee + 0.40), (-ee - 0.40, -L + 0.12), (Y_PORTA[2] - 0.005, -ee + 0.40))):
+            caixa(f"Vinco_{lado}_{k}", (0.016, abs(ya - yb), 0.04), (s * (W + 0.004), (ya + yb) / 2, zv), col, M["pintura"], 0.007)
 
     # --- vidros laterais: 3 por lado, com moldura cromada ---
     janelas = [
@@ -437,12 +540,12 @@ def carroceria():
                                    (yt + 0.03, z_porta1 - 0.03), (yt + 0.03, z_porta0 + 0.03)], vx0, vx1, col, M["fosco"])
             # janela da porta: moldura + vidro vão junto com ela
             j = janelas[jan - 1]
-            xa, xb = sorted((s * (Wc + 0.001), s * (Wc + 0.006)))
-            prender(perfil_extrudado(f"Moldura_{lado}_{jan}", inflar(j, 0.025), xa, xb, col, M["cromo"]), pv)
-            xg0, xg1 = sorted((s * (Wc + 0.006), s * (Wc + 0.010)))
-            prender(perfil_extrudado(f"Vidro_{lado}_{jan}", j, xg0, xg1, col, M["vidro"]), pv)
-            xv0, xv1 = sorted((s * (Wc + 0.0002), s * (Wc + 0.0009)))
-            perfil_extrudado(f"Vao_Janela_{lado}_{jan}", j, xv0, xv1, col, M["fosco"])
+            prender(prisma_afunilado(f"Moldura_{lado}_{jan}", inflar(j, 0.025), wcab, col, M["cromo"], 0, s, 0.001, 0.006), pv)
+            prender(prisma_afunilado(f"Vidro_{lado}_{jan}", j, wcab, col, M["vidro"], 0, s, 0.006, 0.010), pv)
+            prisma_afunilado(f"Vao_Janela_{lado}_{jan}", j, wcab, col, M["fosco"], 0, s, 0.0002, 0.0009)
+            # vinco do ombro também na porta (vai junto quando abre)
+            prender(caixa(f"Vinco_Porta_{tipo}_{lado}", (0.016, (yf - yt) - 0.012, 0.04),
+                          (s * (W + 0.008), (yf + yt) / 2, 0.80), col, M["pintura"], 0.007), pv)
             # friso da cintura e maçaneta (perto da fresta do meio) vão na porta
             prender(caixa(f"Friso_Porta_{tipo}_{lado}", (0.02, (yf - yt) - 0.01, 0.022),
                           (s * (W + 0.012), (yf + yt) / 2, zc - 0.035), col, M["cromo"], 0.005), pv)
@@ -451,27 +554,26 @@ def carroceria():
                           col, M["cromo"], 0.008), pv)
         # 3ª janela: fixa
         j = janelas[2]
-        xa, xb = sorted((s * (Wc + 0.001), s * (Wc + 0.006)))
-        perfil_extrudado(f"Moldura_{lado}_3", inflar(j, 0.025), xa, xb, col, M["cromo"])
-        xg0, xg1 = sorted((s * (Wc + 0.006), s * (Wc + 0.010)))
-        perfil_extrudado(f"Vidro_{lado}_3", j, xg0, xg1, col, M["vidro"])
+        prisma_afunilado(f"Moldura_{lado}_3", inflar(j, 0.025), wcab, col, M["cromo"], 0, s, 0.001, 0.006)
+        prisma_afunilado(f"Vidro_{lado}_3", j, wcab, col, M["vidro"], 0, s, 0.006, 0.010)
 
     # --- para-brisa e vidro traseiro (placas no plano inclinado, levemente para fora) ---
-    def placa_inclinada(nome, y0, z0, y1, z1, x, folga, mat):
+    def placa_inclinada(nome, y0, z0, y1, z1, recuo, folga, mat):
+        xb, xt = wcab(z0) - recuo, wcab(z1) - recuo
         dy, dz = y1 - y0, z1 - z0
         n = math.hypot(dy, dz)
         ny, nz = dz / n, -dy / n          # normal do plano inclinado
         if (y0 + y1) / 2 * ny < 0:        # garante a normal apontando para fora
             ny, nz = -ny, -nz
         off = (ny * folga, nz * folga)
-        pts = [(-x, y0 + off[0], z0 + off[1]), (x, y0 + off[0], z0 + off[1]),
-               (x, y1 + off[0], z1 + off[1]), (-x, y1 + off[0], z1 + off[1])]
+        pts = [(-xb, y0 + off[0], z0 + off[1]), (xb, y0 + off[0], z0 + off[1]),
+               (xt, y1 + off[0], z1 + off[1]), (-xt, y1 + off[0], z1 + off[1])]
         return placa(nome, pts, col, mat)
 
-    placa_inclinada("Moldura_ParaBrisa", 1.17, 1.07, 0.56, 1.475, Wc - 0.04, 0.003, M["cromo"])
-    placa_inclinada("ParaBrisa", 1.14, 1.09, 0.59, 1.455, Wc - 0.08, 0.006, M["vidro"])
-    placa_inclinada("Moldura_Traseiro", -2.27, 1.07, -1.86, 1.475, Wc - 0.04, 0.003, M["cromo"])
-    placa_inclinada("Vidro_Traseiro", -2.24, 1.09, -1.88, 1.455, Wc - 0.10, 0.006, M["vidro"])
+    placa_inclinada("Moldura_ParaBrisa", 1.17, 1.07, 0.56, 1.475, 0.05, 0.004, M["cromo"])
+    placa_inclinada("ParaBrisa", 1.14, 1.09, 0.59, 1.455, 0.09, 0.007, M["vidro"])
+    placa_inclinada("Moldura_Traseiro", -2.27, 1.07, -1.86, 1.475, 0.05, 0.004, M["cromo"])
+    placa_inclinada("Vidro_Traseiro", -2.24, 1.09, -1.88, 1.455, 0.11, 0.007, M["vidro"])
 
     # --- frestas das portas (4 mm) e maçanetas ---
     for s, lado in ((1, "Dir"), (-1, "Esq")):
@@ -485,7 +587,7 @@ def carroceria():
         caixa(f"Friso_Cintura_Tras_{lado}", (0.02, ytr1 - ytr0, 0.022), (s * (W + 0.008), (ytr0 + ytr1) / 2, zc - 0.035), col, M["cromo"], 0.005)
         caixa(f"Friso_Saia_{lado}", (0.025, ee * 2 - 2 * ra - 0.06, 0.05), (s * (W + 0.010), 0, zb + 0.10), col, M["cromo"], 0.008)
         # retrovisor
-        caixa(f"Retrovisor_{lado}", (0.07, 0.10, 0.12), (s * (Wc + 0.20), 1.00, 1.20), col, M["cromo"], 0.02)
+        caixa(f"Retrovisor_{lado}", (0.07, 0.10, 0.12), (s * (Wc + 0.17), 1.00, 1.20), col, M["cromo"], 0.025)
         caixa(f"Haste_Retrovisor_{lado}", (0.16, 0.03, 0.02), (s * (Wc + 0.09), 1.00, 1.17), col, M["cromo"], 0.005)
 
     # fresta do capô e do porta-malas (por cima)
@@ -494,7 +596,8 @@ def carroceria():
 
     # --- traseira: lanternas, para-choque e o nome ---
     for s in (1, -1):
-        caixa(f"Lanterna_{s:+d}", (0.32, 0.03, 0.30), (s * (W - 0.22), -L - 0.01, zc - 0.28), col, M["lanterna"], 0.01)
+        caixa(f"Lanterna_Moldura_{s:+d}", (0.22, 0.03, 0.56), (s * (W - 0.13), -L - 0.008, 0.70), col, M["cromo"], 0.012)
+        caixa(f"Lanterna_{s:+d}", (0.17, 0.03, 0.50), (s * (W - 0.13), -L - 0.02, 0.70), col, M["lanterna"], 0.01)
     caixa("ParaChoque_Tras", (W * 2 + 0.04, 0.12, 0.14), (0, -L - 0.03, zb + 0.24), col, M["cromo"], 0.02)
     texto("Nome_Traseira", P["nome"], 0.09, (0, -L - 0.006, zc - 0.10), (math.radians(90), 0, 0), col, M["cromo"])
 
@@ -512,6 +615,12 @@ def frente():
     zc = P["linha_cintura"]
     yf = L                                     # face da frente
 
+    # --- "cápsulas" dos faróis: a frente dos para-lamas avança e é arredondada ---
+    yf_pod = L + 0.08
+    for s, lado in ((1, "Dir"), (-1, "Esq")):
+        caixa(f"Paralama_Frontal_{lado}", (W - 0.36, 0.24, 0.44), (s * (0.36 + (W - 0.36) / 2), L - 0.04, 0.80),
+              col, M["pintura"], 0.045)
+
     # --- grade: moldura grossa + aletas verticais finas + fundo preto ---
     gl, gz0, gz1 = 0.60, 0.48, zc + 0.06       # largura, base e topo (topo passa um pouco do capô)
     gh = gz1 - gz0
@@ -519,8 +628,11 @@ def frente():
     prof = 0.12
     yc = yf + prof / 2 - 0.02
     e = 0.045                                  # espessura da moldura
-    caixa("Grade_Fundo", (gl - 0.02, 0.02, gh - 0.02), (0, yf + 0.01, gzc), col, M["fosco"])
-    caixa("Grade_Moldura_Topo", (gl + 0.02, prof + 0.02, e * 1.6), (0, yc, gz1 - e * 0.8), col, M["cromo"], 0.012)
+    caixa("Grade_Fundo", (gl - 0.02, 0.10, gh - 0.02), (0, yf + 0.0, gzc), col, M["fosco"])
+    # topo em FRONTÃO (bico no meio, como as grades clássicas)
+    prisma_xz("Grade_Moldura_Topo", [(-gl / 2 - 0.02, gz1 - 0.075), (gl / 2 + 0.02, gz1 - 0.075), (gl / 2 + 0.02, gz1 - 0.02),
+                                     (0.0, gz1 + 0.025), (-gl / 2 - 0.02, gz1 - 0.02)],
+              yc - prof / 2 - 0.01, yc + prof / 2 + 0.01, col, M["cromo"], 0.008)
     caixa("Grade_Moldura_Base", (gl, prof, e), (0, yc, gz0 + e / 2), col, M["cromo"], 0.01)
     for s in (1, -1):
         caixa(f"Grade_Moldura_Lado_{s:+d}", (e, prof, gh), (s * (gl / 2 - e / 2), yc, gzc), col, M["cromo"], 0.01)
@@ -528,10 +640,10 @@ def frente():
     for i in range(n_aletas):
         x = -gl / 2 + e + (gl - 2 * e) * (i + 0.5) / n_aletas
         caixa(f"Grade_Aleta_{i:02d}", (0.008, prof - 0.03, gh - 2.6 * e), (x, yc - 0.01, gzc - e * 0.3), col, M["cromo"], 0.002)
-    texto("Grade_Logo_A", "A", 0.07, (0, yc + prof / 2 + 0.011, gz1 - e * 0.8), (math.radians(90), 0, math.pi), col, M["fosco"], 0.004)
+    texto("Grade_Logo_A", "A", 0.06, (0, yc + prof / 2 + 0.013, gz1 - 0.045), (math.radians(90), 0, math.pi), col, M["fosco"], 0.004)
 
     # --- ornamento de capô ORIGINAL: base, corpo, asas e um "A" ---
-    oy, oz = yc - 0.02, gz1
+    oy, oz = yc - 0.02, gz1 + 0.02
     cilindro("Ornamento_Base", 0.028, 0.025, (0, oy, oz + 0.012), "Z", col, M["cromo"])
     cilindro("Ornamento_Corpo", 0.012, 0.12, (0, oy + 0.01, oz + 0.085), "Z", col, M["cromo"], raio2=0.006)
     for s in (1, -1):
@@ -543,17 +655,17 @@ def frente():
     fz = 0.80
     for s, lado in ((1, "Dir"), (-1, "Esq")):
         xc = s * 0.74
-        caixa(f"Farol_Caixa_{lado}", (0.58, 0.06, 0.30), (xc, yf + 0.01, fz), col, M["fosco"], 0.02)
+        caixa(f"Farol_Caixa_{lado}", (0.58, 0.04, 0.32), (xc, yf_pod + 0.01, fz), col, M["fosco"], 0.025)
         for k, dx in enumerate((-0.135, 0.135)):
             x = xc + dx
-            cilindro(f"Farol_Refletor_{lado}_{k}", 0.095, 0.03, (x, yf + 0.045, fz), "Y", col, M["refletor"])
-            cilindro(f"Farol_Lente_{lado}_{k}", 0.05, 0.02, (x, yf + 0.06, fz), "Y", col, M["vidro"])
-            toro(f"Farol_LED_{lado}_{k}", 0.082, 0.008, (x, yf + 0.063, fz), "Y", col, M["led"], 40, 8)
-        caixa(f"Seta_{lado}", (0.12, 0.03, 0.05), (s * 0.98, yf + 0.02, fz - 0.21), col, M["seta"], 0.008)
+            cilindro(f"Farol_Refletor_{lado}_{k}", 0.095, 0.03, (x, yf_pod + 0.035, fz), "Y", col, M["refletor"])
+            cilindro(f"Farol_Lente_{lado}_{k}", 0.05, 0.02, (x, yf_pod + 0.05, fz), "Y", col, M["vidro"])
+            toro(f"Farol_LED_{lado}_{k}", 0.082, 0.008, (x, yf_pod + 0.053, fz), "Y", col, M["led"], 40, 8)
+        caixa(f"Seta_{lado}", (0.12, 0.03, 0.05), (s * 0.98, yf_pod + 0.01, fz - 0.19), col, M["seta"], 0.008)
 
     # --- para-choque: barra cromada larga com 7 entradas de tela ---
     bz0, bz1 = 0.10, 0.60
-    by = yf + 0.07
+    by = yf + 0.12
     larg = W * 2 + 0.06
     caixa("ParaChoque_Topo", (larg, 0.16, 0.07), (0, by, bz1 - 0.035), col, M["cromo"], 0.02)
     caixa("ParaChoque_Base", (larg, 0.16, 0.06), (0, by, bz0 + 0.03), col, M["cromo"], 0.02)
@@ -565,6 +677,12 @@ def frente():
         xm = (xs[i] + xs[i + 1]) / 2
         caixa(f"ParaChoque_Tela_{i}", (larg / n - 0.06, 0.01, bz1 - bz0 - 0.13), (xm, by - 0.03, (bz0 + bz1) / 2), col, M["tela"])
     caixa("ParaChoque_Lamina", (larg - 0.10, 0.20, 0.025), (0, by + 0.03, bz0 - 0.015), col, M["fosco"], 0.006)
+    # cantos que dobram para a lateral
+    for s in (1, -1):
+        caixa(f"ParaChoque_Canto_{s:+d}", (0.06, 0.42, bz1 - bz0), (s * (larg / 2 - 0.02), by - 0.24, (bz0 + bz1) / 2),
+              col, M["cromo"], 0.022)
+    # suporte escuro entre o para-choque e a carroceria (não fica vão aparecendo)
+    caixa("ParaChoque_Suporte", (larg - 0.2, 0.12, bz1 - bz0 - 0.05), (0, yf + 0.02, (bz0 + bz1) / 2), col, M["fosco"])
     return relatorio(col)
 
 
@@ -639,14 +757,15 @@ def turbos():
     col = colecao(COLECOES[4], limpar=True)
     W = P["largura"] / 2
     ee = P["entre_eixos"] / 2
-    y0 = ee - P["raio_arco"] - 0.17            # logo atrás do arco dianteiro
+    y0 = ee - P["raio_arco"] - 0.24            # logo atrás do para-lama dianteiro
     for s, lado in ((1, "Dir"), (-1, "Esq")):
         for i in range(4):
-            y = y0 - i * 0.13
+            y = y0 - i * 0.135
             x = s * (W + 0.05)
-            cilindro(f"Turbo_Tubo_{lado}_{i}", 0.05, 0.12, (x, y, 0.74), "X", col, M["cromo"], 32)
-            toro(f"Turbo_Borda_{lado}_{i}", 0.05, 0.008, (s * (W + 0.11), y, 0.74), "X", col, M["cromo"], 32, 8)
-            cilindro(f"Turbo_Brilho_{lado}_{i}", 0.043, 0.004, (s * (W + 0.111), y, 0.74), "X", col, M["turbo_azul"], 32)
+            cilindro(f"Turbo_Flange_{lado}_{i}", 0.068, 0.02, (s * (W + 0.01), y, 0.74), "X", col, M["cromo"], 32)
+            cilindro(f"Turbo_Tubo_{lado}_{i}", 0.055, 0.17, (s * (W + 0.085), y, 0.74), "X", col, M["cromo"], 32)
+            toro(f"Turbo_Borda_{lado}_{i}", 0.055, 0.009, (s * (W + 0.17), y, 0.74), "X", col, M["cromo"], 32, 8)
+            cilindro(f"Turbo_Brilho_{lado}_{i}", 0.047, 0.004, (s * (W + 0.171), y, 0.74), "X", col, M["turbo_azul"], 32)
         # entrada de ar com tela embaixo dos tubos
         ym = y0 - 1.5 * 0.13
         caixa(f"Entrada_Moldura_{lado}", (0.02, 0.58, 0.20), (s * (W + 0.008), ym, 0.52), col, M["cromo"], 0.008)
