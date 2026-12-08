@@ -541,7 +541,8 @@ class PaginaChat(QWidget):
                 partes.append(f"#### 🧑 Você\n\n{texto}")
             elif tipo == "claude":
                 extra = f"  ·  {info}" if info else ""
-                partes.append(f"#### ✳ Claude{extra}\n\n{texto or '…'}")
+                # tabelas viram texto alinhado (o Qt apagava o conteúdo das células)
+                partes.append(f"#### ✳ Claude{extra}\n\n{tabelas_para_texto(texto) or '…'}")
             elif tipo == "ferramenta":
                 partes.append(f"> 🔧 {texto}")
             elif tipo == "resultado":
@@ -827,6 +828,64 @@ def miniatura(caminho, largura=360):
         return str(mini)
     except Exception:  # noqa: BLE001
         return None
+
+
+# ============================================================
+# TABELAS → texto alinhado
+# O leitor de Markdown do Qt se perde nas tabelas: guarda só o que está
+# entre `crases` e apaga o resto das células. Então, antes de mostrar,
+# cada tabela vira um bloco de código com as colunas alinhadas.
+# ============================================================
+_SEPARADOR = re.compile(r"^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?\s*$")
+
+
+def _celulas(linha):
+    """'| a | b |' → ['a', 'b'], sem crases nem negrito."""
+    linha = linha.strip()
+    if linha.startswith("|"):
+        linha = linha[1:]
+    if linha.endswith("|"):
+        linha = linha[:-1]
+    partes = re.split(r"(?<!\\)\|", linha)
+    return [p.strip().replace("\\|", "|").replace("`", "").replace("**", "") for p in partes]
+
+
+def _desenhar_tabela(linhas):
+    """Lista de linhas da tabela → bloco de código com colunas alinhadas."""
+    corpo = [_celulas(l) for l in linhas if not _SEPARADOR.match(l)]
+    n = max(len(c) for c in corpo)
+    corpo = [c + [""] * (n - len(c)) for c in corpo]
+    larg = [max(len(c[i]) for c in corpo) for i in range(n)]
+    saida = []
+    for k, c in enumerate(corpo):
+        saida.append(" │ ".join(c[i].ljust(larg[i]) for i in range(n)).rstrip())
+        if k == 0:  # linha embaixo do cabeçalho
+            saida.append("─┼─".join("─" * larg[i] for i in range(n)))
+    return ["```"] + saida + ["```"]
+
+
+def tabelas_para_texto(md):
+    """Troca as tabelas do Markdown por blocos alinhados (ignora as que já estão dentro de ```)."""
+    if not md or "|" not in md:
+        return md
+    linhas = md.split("\n")
+    saida, i, em_codigo = [], 0, False
+    while i < len(linhas):
+        l = linhas[i]
+        if l.strip().startswith("```"):
+            em_codigo = not em_codigo
+        # começo de tabela: linha com | seguida da linha separadora |---|
+        if (not em_codigo and "|" in l and i + 1 < len(linhas)
+                and _SEPARADOR.match(linhas[i + 1])):
+            bloco = []
+            while i < len(linhas) and "|" in linhas[i] and linhas[i].strip():
+                bloco.append(linhas[i])
+                i += 1
+            saida.extend(_desenhar_tabela(bloco))
+            continue
+        saida.append(l)
+        i += 1
+    return "\n".join(saida)
 
 
 def url_arquivo(caminho):

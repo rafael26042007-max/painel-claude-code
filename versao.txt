@@ -1,4 +1,2 @@
-1.8.0
-- Skills agora mostram a VERSÃO na lista (ex.: "amargedom-blender · v1.3").
-- Botão novo "🔄 Atualizar skills" na página Skills: compara as suas skills com as do GitHub do Painel, mostra o que tem de novo (v1.2 → v1.3) e instala com um clique.
-- Atenção: o botão "Atualizar" do menu atualiza só o app. Para as skills, use o "🔄 Atualizar skills".
+1.8.1
+- Corrigido: as tabelas do Claude apareciam vazias no chat (só sobravam as palavras entre crases). Agora cada tabela aparece como texto alinhado, com todos os valores.
