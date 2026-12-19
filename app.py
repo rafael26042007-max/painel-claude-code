@@ -1015,15 +1015,24 @@ class PaginaSkills(QWidget):
             v, lista = res
             self.remotas = {x["nome"]: x["remota"] for x in lista}
             self.atualizar()
-            pendentes = [x for x in lista if x["estado"] in ("atualizar", "nova")]
+            # gerais: atualiza e instala as novas · de projeto: só atualiza as que já estão instaladas
+            pendentes = [x for x in lista if x["estado"] == "atualizar"
+                         or (x["estado"] == "nova" and x["grupo"] == "geral")]
             linhas = []
-            for x in lista:
-                if x["estado"] == "atualizar":
-                    linhas.append(f"🔄  {x['nome']}:  v{x['local'] or '?'}  →  v{x['remota'] or '?'}")
-                elif x["estado"] == "nova":
-                    linhas.append(f"➕  {x['nome']}:  v{x['remota'] or '?'}  (não instalada)")
-                else:
-                    linhas.append(f"✅  {x['nome']}:  v{x['local'] or '?'}  (em dia)")
+            for grupo, titulo in (("geral", "GERAIS"), ("projeto", "DE PROJETO")):
+                do_grupo = [x for x in lista if x["grupo"] == grupo]
+                if not do_grupo:
+                    continue
+                linhas.append(("\n" if linhas else "") + titulo)
+                for x in do_grupo:
+                    if x["estado"] == "atualizar":
+                        linhas.append(f"🔄  {x['nome']}:  v{x['local'] or '?'}  →  v{x['remota'] or '?'}")
+                    elif x["estado"] == "nova" and grupo == "geral":
+                        linhas.append(f"➕  {x['nome']}:  v{x['remota'] or '?'}  (não instalada)")
+                    elif x["estado"] == "nova":
+                        linhas.append(f"·  {x['nome']}:  v{x['remota'] or '?'}  (não instalada — instale pela aba Instalar)")
+                    else:
+                        linhas.append(f"✅  {x['nome']}:  v{x['local'] or '?'}  (em dia)")
             if not pendentes:
                 v.limpar()
                 QMessageBox.information(self, "Skills", "Todas as skills estão em dia.\n\n" + "\n".join(linhas))

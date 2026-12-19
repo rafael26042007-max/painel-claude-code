@@ -1,6 +1,6 @@
 ---
 name: blender-mcp-animacao
-version: "1.5.1"
+version: "2.0"
 description: Use sempre que for ANIMAR algo no Blender pelas ferramentas mcp__blender__ (MCP for Blender) — motor girando com pistões e bielas, engrenagens, objetos girando ou quicando, câmera orbitando, render de vídeo MP4 e exportar animação para Unity (FBX) ou web (GLB). Traz biblioteca anim3d, receitas testadas no Blender 5.3 e erros comuns.
 ---
 
@@ -12,8 +12,10 @@ usuário copiar e rodar código.
 
 Arquivos desta skill:
 - `scripts/anim3d.py` — biblioteca (posições em **mm**, ângulos em **graus**, tempo em **quadros**).
-- `references/receitas.md` — receitas testadas: motor girando, câmera orbitando, bola quicando, engrenagens, vídeo, exportar para Unity/web, **vídeo vitrine do V8 com som e fumaça (Reels)**.
+- `references/receitas.md` — receitas testadas: motor girando, câmera orbitando, bola quicando, engrenagens, vídeo, exportar para Unity/web.
 - `references/erros-comuns.md` — o que fazer quando der erro ou a animação sair estranha.
+
+Esta skill é **geral**: serve para qualquer projeto de animação e não depende de nenhum outro.
 
 Se o pedido também envolve **modelar** peças, use junto a skill `blender-mcp-modelagem` (mesmas convenções).
 
@@ -85,7 +87,6 @@ Para o usuário ver: barra de espaço no Blender toca a animação.
 | Prontos | `girar_continuo(obj, eixo, voltas, inicio, periodo, sentido)` · `engrenar(motora, movida, dentes_motora, dentes_movida, eixo, periodo)` · `quicar(obj, altura, quiques, quadros_por_quique, chao)` · `orbita_camera(centro, raio, altura, inicio, periodo)` |
 | Motor | `cilindros_por_nome(angulos_moentes, bancos)` · `animar_motor(cilindros, virabrequim, centro, curso, entre_centros, voltas, quadros_por_volta)` · `conferir_motor(cilindros, ...)` |
 | Render | `render_quadro(caminho.png, quadro)` · `render_video(caminho.mp4, motor, largura, altura, amostras)` · `motor_render("EEVEE")` |
-| Vídeo vitrine | `video_vitrine_v8(formato="reels")` · `animar_motor_rpm(cilindros, segundos)` · `som_motor_v8(wav, segundos)` · `fumaca_escape(pontas, segundos)` · `animar_valvulas_v8()` · `conferir_valvulas_v8()` — receita 8 · `antes_e_depois()` — receita 9 |
 | Exportar | `exportar(caminho.fbx ou .glb, coleção_ou_lista)` · `salvar()` |
 
 ## Conceitos que evitam erro

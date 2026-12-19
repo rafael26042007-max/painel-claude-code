@@ -33,7 +33,7 @@ Deixe o Ollama aberto. Para usar a conta da Anthropic, troque **Conexão** para 
 | Aba | O que faz |
 |---|---|
 | Chat | Conversa com o Claude Code numa pasta de trabalho. Continua a mesma sessão até você clicar em “Nova conversa”. Comece a mensagem com `/nome-da-skill` para chamar uma skill. |
-| Skills | Lista (com a versão de cada uma), cria, edita e apaga skills pessoais (`~/.claude/skills`) ou do projeto (`<pasta>/.claude/skills`). O botão **🔄 Atualizar skills** compara com as skills deste repositório e instala as versões novas. |
+| Skills | Lista (com a versão de cada uma), cria, edita e apaga skills pessoais (`~/.claude/skills`) ou do projeto (`<pasta>/.claude/skills`). O botão **🔄 Atualizar skills** compara com as skills deste repositório: instala as gerais novas e atualiza as que você já tem. |
 | Instalar | Modelos prontos (Blender, Three.js, OpenSCAD, Unity…), gerar skill nova com o Claude Code, instalar do GitHub ou de um `.zip`/`.skill`. |
 | Plugins | Roda `claude plugin …` (ex.: `marketplace add anthropics/skills`). |
 
@@ -60,6 +60,13 @@ Quando algo é negado aparece “⚠ Permissão negada” na conversa.
 
 A configuração (pasta, conexão, modelo, modo) fica em `~/.painel-claude-code.json`.
 
+
+## Skills deste repositório
+
+| Pasta | O que tem |
+|---|---|
+| `skills/` | Skills **gerais**, para qualquer pessoa e qualquer projeto: `blender-mcp-modelagem` (modelar no Blender pelo MCP) e `blender-mcp-animacao` (animar, gerar vídeo e exportar). |
+| `skills-projetos/` | Skills de **projetos específicos**: `v8-biturbo-blender`, `amargedom-blender`, `datafrontier-blender`, `kepra7-relevo`, `kepra7-erosao`, `kepra7-composicao`. O “🔄 Atualizar skills” só atualiza estas se você já tiver instalado; para instalar, use a aba Instalar com o link da pasta (ex.: `…/tree/main/skills-projetos/v8-biturbo-blender`). |
 
 ## Versão das skills
 

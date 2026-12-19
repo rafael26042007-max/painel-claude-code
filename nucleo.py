@@ -668,14 +668,21 @@ class VarreduraGitHub:
 # ------------------------------------------------------------
 # Atualização das skills a partir do repositório do Painel
 # ------------------------------------------------------------
-REPO_SKILLS = "https://github.com/rafael26042007-max/painel-claude-code/tree/main/skills"
+# o repositório tem duas pastas de skills:
+#   skills/           → gerais (qualquer pessoa pode usar)
+#   skills-projetos/  → de projetos específicos (só são atualizadas se já estiverem instaladas)
+REPO_SKILLS = "https://github.com/rafael26042007-max/painel-claude-code/tree/main"
+PASTAS_SKILLS = {"skills": "geral", "skills-projetos": "projeto"}
 
 
 def verificar_skills(escopo, cwd=None, url=REPO_SKILLS):
     """
     Compara as skills do repositório com as instaladas.
     Devolve (varredura, lista). Cada item da lista:
-      {"id", "nome", "local", "remota", "estado"}  estado = "atualizar" | "nova" | "em_dia"
+      {"id", "nome", "grupo", "local", "remota", "estado"}
+      grupo  = "geral" | "projeto"
+      estado = "atualizar" | "nova" | "em_dia"
+    Skill de projeto que não está instalada vem com estado "nova", mas não deve ser instalada sozinha.
     Use varredura.instalar([...ids...], escopo, cwd, sobrescrever=True) e depois varredura.limpar().
     """
     v = VarreduraGitHub(url)
@@ -683,6 +690,9 @@ def verificar_skills(escopo, cwd=None, url=REPO_SKILLS):
     locais = {s["pasta"]: s for s in instaladas}
     lista = []
     for s in v.skills:
+        grupo = PASTAS_SKILLS.get(s["id"].split("/")[0])
+        if grupo is None:   # SKILL.md fora das duas pastas: ignora
+            continue
         loc = locais.get(s["nome"])
         if loc is None:
             estado = "nova"
@@ -690,7 +700,7 @@ def verificar_skills(escopo, cwd=None, url=REPO_SKILLS):
             estado = "atualizar"
         else:
             estado = "em_dia"
-        lista.append({"id": s["id"], "nome": s["nome"], "local": loc["versao"] if loc else "",
+        lista.append({"id": s["id"], "nome": s["nome"], "grupo": grupo, "local": loc["versao"] if loc else "",
                       "remota": s["versao"], "estado": estado})
     return v, lista
 

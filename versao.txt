@@ -1,2 +1,4 @@
-1.8.2
-- Corrigido: quando o resultado de uma ferramenta tinha HTML (ex.: README que começa com <p align="center">), o resto da conversa sumia e só sobrava o texto entre crases. Agora o HTML aparece como texto.
+1.8.3
+- Skills separadas: as gerais (modelagem e animação no Blender) ficam em skills/ e servem para qualquer projeto; as dos seus projetos ficam em skills-projetos/.
+- O V8 biturbo (oficina, Reels, som) saiu das skills gerais e virou a skill v8-biturbo-blender.
+- O botão 🔄 Atualizar skills mostra as duas listas e só atualiza as de projeto que você já tem.

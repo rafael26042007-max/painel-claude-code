@@ -1,6 +1,6 @@
 ---
 name: blender-mcp-modelagem
-version: "1.7.1"
+version: "2.0"
 description: Use sempre que for modelar, editar, montar, medir ou conferir objetos 3D no Blender pelas ferramentas mcp__blender__ (MCP for Blender) — peças mecânicas, motores, engrenagens, parafusos, caixas, cenas em escala real. Traz biblioteca pronta (mcp3d), fluxo em etapas, receitas testadas e erros comuns.
 ---
 
@@ -12,8 +12,10 @@ Você **faz o trabalho**: chama `mcp__blender__execute_blender_code` e as outras
 
 Arquivos desta skill (leia quando precisar):
 - `scripts/mcp3d.py` — biblioteca de funções (medidas em **mm**). Carregada no Blender na Etapa 0.
-- `references/receitas.md` — receitas testadas (pistão+biela, parafuso, flange, engrenagens, caixa, **motor V8 completo**, **bloco/cabeçotes/cárter em duas metades**, **acabamento de render do V8**, **V8 biturbo na oficina**) + método para peças novas.
+- `references/receitas.md` — receitas testadas (pistão+biela, parafuso, flange, engrenagens, caixa, **motor V8 completo**, **bloco/cabeçotes/cárter em duas metades**) + método para peças novas.
 - `references/erros-comuns.md` — o que fazer quando der erro ou o resultado não bater.
+
+Esta skill é **geral**: serve para qualquer projeto de modelagem e não depende de nenhum outro.
 
 ---
 
@@ -110,8 +112,6 @@ Diga também: o que ficou diferente e por quê, o que foi escondido/apagado, e s
 | Arquivo | `arquivo_aberto()` · `ja_esta_aberto(caminho)` · `salvar()` · `enquadrar_camera(alvos)` · `motor_render("EEVEE")` |
 | Motor | `pistao_completo(prefixo, col)` · `biela_completa(nome, col)` · `virabrequim(nome, col, angulos_moentes)` · `centros_moentes(angulos)` · `montar_cilindro(pecas, biela, centro_moente, angulo_cilindro, centro_vira)` · `esconder_colecao(nome)` — ver receita 7 |
 | Carcaça | `bloco_motor_v(col, ys_a, ys_b)` · `cabecotes_v(col, ys_a, ys_b)` · `carter(col, ys_a, ys_b)` · `dividir_frente_tras(alvos, ate_y)` · `encostos(moveis, fixos, quadros)` — ver receita 8 |
-| Render | `acabamento_render_v8()` · `detalhes_v8()` · `materiais_v8()` · `material_render(tipo)` · `acabamento_uniforme()` · `estudio()` · `tubo_curvo(nome, pontos, d)` — ver receita 9 |
-| Oficina | `oficina_biturbo_v8()` · `perifericos_v8()` · `radiador_v8()` · `cambio_v8()` · `turbos_v8()` · `comando_valvulas_v8()` · `mancais_bomba_oleo_v8()` · `injetores_v8()` · `chamas_v8()` · `oficina()` · `girar_com(obj, razao)` — ver receita 10 |
 
 Todas as funções de criação aceitam `col="NomeDaColeção"`. Criar de novo um objeto com o mesmo nome
 **na mesma coleção** substitui o antigo (bom para refazer uma peça).
