@@ -551,11 +551,11 @@ class PaginaChat(QWidget):
                 original, mini = texto.split("|", 1)
                 partes.append(f"[![foto]({mini})]({original})  \n*🔍 clique na foto para ampliar*")
             elif tipo == "erro":
-                partes.append(f"**⚠ {texto}**")
+                partes.append(f"**⚠ {escapar_html(texto)}**")
             elif "\n" in texto:
-                partes.append(texto)          # aviso de várias linhas: sem itálico (o * quebrava)
+                partes.append(escapar_html(texto))          # aviso de várias linhas: sem itálico (o * quebrava)
             else:
-                partes.append(f"*{texto}*")
+                partes.append(f"*{escapar_html(texto)}*")
         self.conversa.setMarkdown("\n\n".join(partes))
         if no_fim:
             barra.setValue(barra.maximum())
@@ -893,6 +893,12 @@ def url_arquivo(caminho):
     return QUrl.fromLocalFile(str(caminho)).toString(QUrl.FullyEncoded)
 
 
+# escapa < > & antes de ir pro setMarkdown: HTML cru (ex.: README com <p align="center">)
+# fazia o QTextBrowser apagar o resto da conversa e só sobrava o texto entre crases
+def escapar_html(texto):
+    return texto.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+
+
 def resumo_resultado(bloco):
     c = bloco.get("content")
     if isinstance(c, list):
@@ -905,7 +911,7 @@ def resumo_resultado(bloco):
         c = " ".join(partes)
     texto = _MARCA_IMAGEM.sub("📷 foto", str(c or "")).replace("\n", " ").strip()
     texto = (texto[:220] + "…") if len(texto) > 220 else texto
-    return ("❌ " if bloco.get("is_error") else "") + (texto or "(ok)")
+    return ("❌ " if bloco.get("is_error") else "") + (escapar_html(texto) or "(ok)")
 
 
 # ============================================================
