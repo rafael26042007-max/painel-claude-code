@@ -1,0 +1,7 @@
+schema_version: "1.1"
+name: trecho-com-detalhe
+expected_outcome: |
+  Usa --inicio 0:20 --fim 0:28 com mais quadros, descreve a tela "PASSO 3 / Render final" e a bola branca
+  que muda de lado por volta de 0:25, e diz que não há fala transcrita (sem legenda e sem Whisper) em vez de inventar.
+context:
+  scaffold_script: place-files.sh

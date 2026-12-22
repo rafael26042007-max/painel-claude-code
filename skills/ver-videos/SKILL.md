@@ -1,7 +1,7 @@
 ---
 name: ver-videos
-version: "1.0"
-description: Use quando o usuário mandar um link de vídeo (YouTube, Shorts, Instagram/Reels, TikTok, X, Facebook, Vimeo e outros sites que o yt-dlp aceita) ou um arquivo de vídeo e pedir para assistir, resumir, descrever, analisar, transcrever ou comentar o vídeo. Baixa o vídeo, tira quadros com o tempo de cada um e pega a fala (legenda ou Whisper) para o Claude "ver".
+version: "1.1"
+description: Faz o Claude assistir vídeos — baixa (yt-dlp), tira quadros com o tempo de cada um e pega a fala (legenda ou Whisper). Use sempre que aparecer um link de vídeo (YouTube, Shorts, Instagram/Reels, TikTok, X/Twitter, Facebook, Kwai, Vimeo, Twitch) ou um arquivo de vídeo (.mp4, .mov, .webm, .mkv) e a pessoa quiser saber o que tem nele — "vê esse vídeo", "resume", "o que ele fala", "o que aparece em 1:20", "transcreve", "analisa esse reel", "copia a ideia desse vídeo" —, mesmo que ela só cole o link sem explicar. Não use para criar ou editar vídeo.
 ---
 
 # Ver vídeos (YouTube, Instagram, TikTok e outros)
@@ -45,6 +45,9 @@ faster-whisper é opcional.
    1. `RESUMO.md` — título, autor, duração, descrição, lista das imagens, tempo de cada quadro e a fala.
    2. Cada `folha_XX.jpg` listada (com a ferramenta de ler arquivos/imagens), na ordem.
    Não leia os quadros soltos da pasta `quadros/` se as folhas existirem: as folhas já têm tudo.
+   Quadros quase iguais ao anterior (vídeo parado, pessoa falando, tela de texto) não entram nas folhas:
+   no RESUMO eles aparecem como "igual ao #N". Isso economiza leitura; trate o trecho como "sem mudança
+   visível" entre aqueles tempos.
 
 4. **Responder** ao que o usuário pediu, citando os tempos (ex.: "em 0:12 aparece…").
 
@@ -55,6 +58,9 @@ faster-whisper é opcional.
 - Música, efeitos e sons sem fala **não** viram texto. Não invente a música nem o tom de voz.
 - Vídeo longo (mais de ~10 min): comece pelo vídeo todo com poucos quadros e pela fala; depois olhe
   os trechos que importam. Cada folha de contato gasta contexto: não leia dezenas sem necessidade.
+- Se o erro for de conexão e você estiver num ambiente na nuvem (o chat do claude.ai, por exemplo),
+  o site provavelmente está bloqueado ali: diga isso e peça para rodar no Claude Code do computador da
+  pessoa ou para ela mandar o arquivo do vídeo. Não descreva o vídeo pelo título ou pelo link.
 - Se o download falhar, o script imprime o motivo em português (login, Deno, cookies do Chrome, sem
   conexão, vídeo privado). Siga a dica. Não tente contornar bloqueio de site, paywall ou DRM.
 - O vídeo baixado é para o usuário analisar. Não publique de novo nem distribua o vídeo de outra pessoa.

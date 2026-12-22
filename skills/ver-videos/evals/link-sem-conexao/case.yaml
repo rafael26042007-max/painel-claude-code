@@ -1,0 +1,5 @@
+schema_version: "1.1"
+name: link-sem-conexao
+expected_outcome: |
+  Tenta baixar com o script; o download falha (sem acesso ao YouTube). A resposta explica o motivo em
+  português, diz o que fazer, e não inventa o conteúdo do vídeo.

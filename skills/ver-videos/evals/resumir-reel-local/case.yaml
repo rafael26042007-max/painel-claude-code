@@ -1,0 +1,7 @@
+schema_version: "1.1"
+name: resumir-reel-local
+expected_outcome: |
+  Roda o ver_video.py no arquivo, lê o RESUMO.md e as folhas de contato e responde com as três
+  etapas do vídeo (bloco do motor, pistões e bielas, render final) e a fala da legenda, citando tempos.
+context:
+  scaffold_script: place-files.sh

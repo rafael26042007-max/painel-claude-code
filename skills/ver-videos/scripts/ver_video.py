@@ -19,7 +19,7 @@ import shutil
 import subprocess
 import sys
 
-VERSAO = "1.0"
+VERSAO = "1.1"
 WIN = os.name == "nt"
 
 
@@ -187,16 +187,42 @@ def tirar_quadros(video, pasta, n=None, inicio=None, fim=None, lado=640):
     return quadros, dur
 
 
+def marcar_repetidos(quadros, limite=2.0, mudou=0.001):
+    """Quadro quase igual ao último diferente vira repetido (vídeo parado, tutorial, pessoa falando):
+    assim o Claude não gasta leitura com fotos iguais. Devolve [(t, caminho, igual_a)], igual_a = nº do
+    quadro de que ele é cópia, ou None. Repetido = diferença média de brilho < limite (0–255) E menos de
+    0,1% dos pontos mudaram mais de 40 de brilho. Compara no tamanho do quadro (não em miniatura), para
+    legenda ou texto novo na tela não sumir, mesmo ocupando pouco espaço."""
+    try:
+        from PIL import Image, ImageChops, ImageStat
+    except ImportError:
+        return [(t, p, None) for t, p in quadros]
+    saida, ref, ref_n = [], None, None
+    for i, (t, p) in enumerate(quadros):
+        mini = Image.open(p).convert("L")
+        if ref is not None and ref.size == mini.size:
+            dif = ImageChops.difference(mini, ref)
+            fortes = sum(dif.histogram()[41:]) / (mini.width * mini.height)   # pontos que mudaram > 40
+            if ImageStat.Stat(dif).mean[0] < limite and fortes < mudou:
+                saida.append((t, p, ref_n))
+                continue
+        ref, ref_n = mini, i + 1
+        saida.append((t, p, None))
+    return saida
+
+
 def folhas_de_contato(quadros, pasta, por_folha=9, colunas=3):
+    """quadros = [(t, caminho, igual_a)] de marcar_repetidos: só entram os diferentes, com o número original."""
     try:
         from PIL import Image, ImageDraw, ImageFont
     except ImportError:
         print("[aviso] sem Pillow: sem folhas de contato, leia os quadros soltos da pasta quadros/")
         return []
     folhas = []
-    for k in range(0, len(quadros), por_folha):
-        grupo = quadros[k:k + por_folha]
-        imgs = [Image.open(p).convert("RGB") for _, p in grupo]
+    unicos = [(n + 1, t, p) for n, (t, p, igual) in enumerate(quadros) if igual is None]
+    for k in range(0, len(unicos), por_folha):
+        grupo = unicos[k:k + por_folha]
+        imgs = [Image.open(p).convert("RGB") for _, _, p in grupo]
         w = max(i.width for i in imgs)
         h = max(i.height for i in imgs)
         lin = (len(imgs) + colunas - 1) // colunas
@@ -207,10 +233,10 @@ def folhas_de_contato(quadros, pasta, por_folha=9, colunas=3):
             fonte = ImageFont.truetype("arial.ttf" if WIN else "DejaVuSans-Bold.ttf", max(16, h // 14))
         except OSError:
             fonte = ImageFont.load_default()
-        for j, ((t, _), im) in enumerate(zip(grupo, imgs)):
+        for j, ((num, t, _), im) in enumerate(zip(grupo, imgs)):
             x, y = (j % cols) * w, (j // cols) * h
             folha.paste(im, (x, y))
-            rotulo = f"#{k + j + 1}  {_hms(t)}"
+            rotulo = f"#{num}  {_hms(t)}"
             caixa = d.textbbox((0, 0), rotulo, font=fonte)
             d.rectangle([x, y, x + caixa[2] + 12, y + caixa[3] + 10], fill=(0, 0, 0))
             d.text((x + 6, y + 4), rotulo, fill=(255, 220, 0), font=fonte)
@@ -291,6 +317,8 @@ def ver(alvo, pasta=None, quadros=None, inicio=None, fim=None, cookies=None, idi
     else:
         video, info = baixar(alvo, pasta, cookies, idioma)
     qs, dur = tirar_quadros(video, pasta, quadros, _seg(inicio), _seg(fim))
+    qs = marcar_repetidos(qs)
+    diferentes = sum(1 for q in qs if q[2] is None)
     folhas = folhas_de_contato(qs, pasta)
     a, b = (_seg(inicio) or 0.0), (_seg(fim) or dur)
     fala, origem = pegar_fala(video, pasta, idioma, modelo_whisper, usar_whisper)
@@ -311,9 +339,10 @@ def ver(alvo, pasta=None, quadros=None, inicio=None, fim=None, cookies=None, idi
           f"- Arquivo: {video}", "",
           "## Descrição", "", (desc[:1500] + (" …" if len(desc) > 1500 else "")) if desc else "—", "",
           "## Imagens (leia estas, nesta ordem)", ""]
-    md += [f"- {f}" for f in folhas] or [f"- {p}" for _, p in qs]
-    md += ["", "Tempo de cada quadro (o número aparece no canto de cada foto):", ""]
-    md += [f"- #{i + 1}  {_hms(t)}" for i, (t, _) in enumerate(qs)]
+    md += [f"- {f}" for f in folhas] or [f"- {p}" for _, p, igual in qs if igual is None]
+    md += ["", f"Quadros: {len(qs)} tirados, {diferentes} diferentes (os repetidos não entram nas folhas). "
+           "O número aparece no canto de cada foto:", ""]
+    md += [f"- #{i + 1}  {_hms(t)}" + (f"  — igual ao #{igual}" if igual else "") for i, (t, _, igual) in enumerate(qs)]
     md += ["", f"## Fala — {origem}", ""]
     md += [f"[{_hms(t)}] {x}" for t, x in fala_trecho[:400]] or ["(nenhuma fala transcrita)"]
     if len(fala_trecho) > 400:
@@ -325,7 +354,7 @@ def ver(alvo, pasta=None, quadros=None, inicio=None, fim=None, cookies=None, idi
     resumo = os.path.join(pasta, "RESUMO.md")
     with open(resumo, "w", encoding="utf-8") as f:
         f.write("\n".join(md) + "\n")
-    print(f"[pronto] {resumo}\n         {len(qs)} quadros em {len(folhas)} folha(s) · fala: {origem}")
+    print(f"[pronto] {resumo}\n         {len(qs)} quadros ({diferentes} diferentes) em {len(folhas)} folha(s) · fala: {origem}")
     return resumo
 
 
