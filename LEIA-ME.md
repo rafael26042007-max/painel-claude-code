@@ -65,7 +65,7 @@ A configuração (pasta, conexão, modelo, modo) fica em `~/.painel-claude-code.
 
 | Pasta | O que tem |
 |---|---|
-| `skills/` | Skills **gerais**, para qualquer pessoa e qualquer projeto: `blender-mcp-modelagem` (modelar no Blender pelo MCP) e `blender-mcp-animacao` (animar, gerar vídeo e exportar). |
+| `skills/` | Skills **gerais**, para qualquer pessoa e qualquer projeto: `blender-mcp-modelagem` (modelar no Blender pelo MCP) e `blender-mcp-animacao` (animar, gerar vídeo e exportar) e `ver-videos` (o Claude assiste vídeos do YouTube, Instagram, TikTok etc.: quadros + fala). |
 | `skills-projetos/` | Skills de **projetos específicos**: `v8-biturbo-blender`, `amargedom-blender`, `datafrontier-blender`, `kepra7-relevo`, `kepra7-erosao`, `kepra7-composicao`. O “🔄 Atualizar skills” só atualiza estas se você já tiver instalado; para instalar, use a aba Instalar com o link da pasta (ex.: `…/tree/main/skills-projetos/v8-biturbo-blender`). |
 
 ## Versão das skills
