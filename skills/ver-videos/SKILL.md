@@ -1,7 +1,8 @@
 ---
 name: ver-videos
-version: "1.1"
 description: Faz o Claude assistir vídeos — baixa (yt-dlp), tira quadros com o tempo de cada um e pega a fala (legenda ou Whisper). Use sempre que aparecer um link de vídeo (YouTube, Shorts, Instagram/Reels, TikTok, X/Twitter, Facebook, Kwai, Vimeo, Twitch) ou um arquivo de vídeo (.mp4, .mov, .webm, .mkv) e a pessoa quiser saber o que tem nele — "vê esse vídeo", "resume", "o que ele fala", "o que aparece em 1:20", "transcreve", "analisa esse reel", "copia a ideia desse vídeo" —, mesmo que ela só cole o link sem explicar. Não use para criar ou editar vídeo.
+metadata:
+  version: "1.1"
 ---
 
 # Ver vídeos (YouTube, Instagram, TikTok e outros)
